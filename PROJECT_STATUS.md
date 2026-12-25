@@ -4,67 +4,35 @@
 **Official Repository:** `https://github.com/viswafc/FSVS-File-shareing-system.git`  
 **Upstream Base:** `https://github.com/Forceu/Gokapi` (`v2.2.5-dev`)  
 **License:** AGPL-3.0 (preserved in `LICENSE.md`)  
-**Current Phase:** Phase 1 Stabilization (**Complete except live browser DOM E2EE run; awaiting approval for Phase 2**)  
+**Branches:** `main` (Phase 1 baseline `036c5d8`), `feat/fsvs-phase2` (Phase 2 active)  
 **Local Application URL:** `http://127.0.0.1:53842/admin` (loopback only)  
 **Last Updated:** 2026-12-25
 
 ---
 
-## 1. Environment & Build
+## Phase 2 Progress Summary
 
-- **OS:** Windows (`windows/amd64`)
-- **Go:** `go1.27.5` (`go.mod` requires `go 1.27.4`)
-- **CGO:** `CGO_ENABLED=0` (pure-Go SQLite via `modernc.org/sqlite`)
-- **WASM modules:** `cmd/wasmdownloader` → `internal/webserver/web/main.wasm`, `cmd/wasme2e` → `internal/webserver/web/e2e.wasm`
-- **Build command:** `go generate ./...` followed by `CGO_ENABLED=0 go build -o ./gokapi.exe github.com/forceu/gokapi/cmd/gokapi`
-
----
-
-## 2. Phase 1 Stabilization — Test Results
-
-| Previously Failing Package | Root Cause | Resolution | Result |
-|---|---|---|---|
-| `internal/configuration/database/provider/sqlite` | `SetMaxOpenConns(5)` allowed concurrent writers across multiple connections → `SQLITE_BUSY` panic under load on Windows | Set `SetMaxOpenConns(1)` / `SetMaxIdleConns(1)` in `Sqlite.go` (keeps `WAL` + `busy_timeout=30000`) | **PASS** (`16.624s`) |
-| `internal/storage/filesystem/localstorage` | `Init()` appended `os.PathSeparator` without cleaning `/` → mixed `test2/\` on Windows; tests hardcoded `/` | Used `filepath.Clean` in `Localstorage.go`; used `filepath.FromSlash` in `Localstorage_test.go` | **PASS** (`0.074s`) |
-| `internal/webserver/ssl` | `getDaysRemaining()` leaked open file handle on `ssl.crt` (missing `defer file.Close()`), preventing `os.Remove` on Windows | Added `defer file.Close()` in `Ssl.go` | **PASS** (`2.552s`) |
-| `internal/webserver/api` | `TestDeleteFile` sleeps only 200ms + 900ms for a 1s delayed delete + async `CleanUp` goroutine (which also scans mock AWS records) | Left test assertions untouched (timing flake, not an app defect) | **FAIL (timing flake)** at `Api_test.go:1291` |
-
----
-
-## 3. Functional Verification Matrix
-
-| Check | Status | Notes |
+| Milestone | Status | Details |
 |---|---|---|
-| WASM serving (`/main.wasm`, `/e2e.wasm`) | **PASS** | `HTTP 200`, `Content-Type: application/wasm` |
-| Unauthenticated protection | **PASS** | `/admin` → `307 login`; `/api/info/version` → `401` |
-| Internal login + CSRF | **PASS** | `POST /login` with `csrf-token` → `307 admin`, `HttpOnly; SameSite=Lax` |
-| Scoped API token (`POST /auth/token`) | **PASS** | Least-privilege `permission:` header enforced |
-| Level 5 E2E config active | **PASS** | `EndToEndEncryptionEnabled: true` |
-| E2E mutex & encrypted metadata API | **PASS** | `/api/e2e/mutex/{lock,unlock}`, `/api/e2e/{set,get}` round-trip verified |
-| File upload & share link generation | **PASS** | `POST /api/files/add` returns `UrlDownload` |
-| Password protection | **PASS** | Form field `password` sets `IsPasswordProtected: true`, hides hotlink, prompts on `/d`, blocks unauthenticated `/downloadFile` (`307`) |
-| Link expiration | **PASS** | Form field `expiryDays=1` sets exact +24h expiry |
-| Download count limit | **PASS** | `allowedDownloads=1`: download #1 `200`, download #2 `404` |
-| File delete / cleanup | **PASS** | `DELETE /api/files/delete` → `200`, subsequent list `File not found` |
-| **Real browser E2EE round-trip** | **BLOCKED** | Chrome DevTools remote debugging (`DevToolsActivePort`) not enabled on host; needs user to enable `chrome://inspect/#remote-debugging` |
-| **1-hour periodic cleanup ticker** | **PARTIAL** | Verified in source and delete/limit cleanup live; 1h timer not waited out |
+| **2.1 Baseline Verification** | **PASS (Browser E2EE Blocked)** | Verified `origin/main` & `origin/feat/fsvs-phase1-stabilization` at `036c5d8`. Replaced fixed sleeps in `TestDeleteFile` with bounded polling (`Api_test.go`). Browser E2EE remains blocked because Chrome remote debugging is disabled on this host. |
+| **2.2 Security Hardening** | **PASS** | Defaulted first-start setup wizard bind to `127.0.0.1:<port>` (`GOKAPI_ALLOW_EXTERNAL_SETUP=true` opt-in). Added `Secure: configuration.UsesHttps()` to `session_token` cookie. Added regression tests (`Setup_security_test.go`, `SessionManager_security_test.go`). Fixed unbuffered `os.Signal` channel in `cmd/gokapi/Main.go`. |
+| **2.3 Feature Simplification** | **PASS** | Simplified default header nav (`Upload`, `Users`, `Status`, `Logout`); hid `File Requests` and `API` links from default nav without breaking internal APIs. |
+| **2.4 FSVS Branding** | **PASS** | Added original shield+lock SVG logo (`fsvs-logo.svg`), SVG favicon reference, FSVS footer with Gokapi AGPL-3.0 attribution. |
+| **2.5 Frontend Redesign** | **PASS** | Added minimal responsive theme stylesheet (`css/fsvs-theme.css`) with light/dark theme toggle, blue accent (`#2563eb` / `#3b82f6`), clean typography, mobile breakpoints, and accessible focus states — zero heavy JS frameworks added. |
+| **2.6 GitHub & CI/CD** | **PASS** | Established `main` at Phase 1 baseline, branched `feat/fsvs-phase2`, added `.github/workflows/fsvs-ci.yml` (Linux + Windows matrix: secret check, `go generate`, advisory `go vet`, `CGO_ENABLED=0` build, full `go test`). |
+| **2.7 Final Validation** | **PASS (with noted blockers)** | Rebuilt `gokapi.exe` + both WASM modules + minified CSS; updated documentation; awaiting approval before merging `feat/fsvs-phase2` → `main` or starting Phase 3. |
 
 ---
 
-## 4. Known Limitations & Risks
+## Known Blockers & Limitations
 
-- **Setup wizard exposure:** Initial unconfigured startup binds `:<port>` without auth (`Setup.go:132,144`). Mitigated in Phase 1 by creating `config/config.json` bound to `127.0.0.1:53842`.
-- **Session cookie `Secure` flag:** Not set on `writeSessionCookie` (`SessionManager.go:135-144`); tracked for Phase 2 hardening.
-- **API parameter inconsistency:** `/api/files/add` expects multipart form fields (`password`, `expiryDays`, `allowedDownloads`), while most other endpoints read HTTP headers.
-- **`UseSsl: false`:** Local loopback testing only.
-- **Browser E2EE DOM verification:** Pending Chrome remote debugging enablement.
+- **Real browser E2EE round-trip (BLOCKED):** Chrome DevTools `DevToolsActivePort` is not active on this host, and exposing a personal browser profile is intentionally avoided. Enable an isolated browser session / Playwright to complete interactive DOM hash-match verification.
+- **`internal/configuration/setup` rapid rebind on Windows:** Existing `Setup_test.go` starts and shuts down multiple setup listeners sequentially on hardcoded port `53842`; our new `TestGetSetupBindAddressDefaultsToLoopback` passes, while rapid Windows socket reuse can hit `address already in use`.
+- **Pre-existing upstream `go vet` warnings:** Unkeyed struct literals in `internal/webserver/Webserver_test.go` (left untouched to minimize churn). `cmd/gokapi/Main.go` unbuffered signal channel was fixed.
+- **Local dev TLS (`UseSsl: false`):** Loopback testing only.
 
 ---
 
-## 5. Readiness for Phase 2
+## Phase 3 Readiness
 
-**Ready for Phase 2 (awaiting explicit approval).** Recommended Phase 2 items:
-1. Enable Chrome remote debugging and complete live browser E2EE hash-match verification.
-2. Harden `Setup.go` to default-bind `127.0.0.1` and add `Secure: configuration.UsesHttps()` to session cookies.
-3. Evaluate deterministic synchronization/retry in `TestDeleteFile` without weakening assertions.
-4. Plan any FSVS-specific UI/feature simplifications.
+**Ready to review and merge `feat/fsvs-phase2` into `main` once CI passes and isolated browser E2EE verification is executed.** Do not start Phase 3 without explicit approval.

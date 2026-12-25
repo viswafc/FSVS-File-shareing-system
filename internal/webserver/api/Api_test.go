@@ -1277,18 +1277,25 @@ func TestDeleteFile(t *testing.T) {
 	testDeleteFileCall(t, apiKey, "smalltestfile2", "", 200, "")
 	removeUserPermission(t, idUser, models.UserPermDeleteOtherUploads)
 
-	time.Sleep(200 * time.Millisecond)
-	_, ok = database.GetMetaDataById("smalltestfile1")
-	test.IsEqualBool(t, ok, false)
-	_, ok = database.GetMetaDataById("smalltestfile2")
-	test.IsEqualBool(t, ok, false)
+	waitForMetaDataDeleted := func(id string, timeout time.Duration) bool {
+		deadline := time.Now().Add(timeout)
+		for time.Now().Before(deadline) {
+			if _, exists := database.GetMetaDataById(id); !exists {
+				return true
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		_, exists := database.GetMetaDataById(id)
+		return !exists
+	}
+
+	test.IsEqualBool(t, waitForMetaDataDeleted("smalltestfile1", 5*time.Second), true)
+	test.IsEqualBool(t, waitForMetaDataDeleted("smalltestfile2", 5*time.Second), true)
 	file, ok := database.GetMetaDataById("smalltestfileDelay")
 	test.IsEqualBool(t, ok, true)
 	test.IsEqualBool(t, file.PendingDeletion != 0, true)
 
-	time.Sleep(900 * time.Millisecond)
-	_, ok = database.GetMetaDataById("smalltestfileDelay")
-	test.IsEqualBool(t, ok, false)
+	test.IsEqualBool(t, waitForMetaDataDeleted("smalltestfileDelay", 5*time.Second), true)
 }
 
 func testDeleteFileCall(t *testing.T, apiKey models.ApiKey, fileId, delay string, resultCode int, expectedResponse string) {

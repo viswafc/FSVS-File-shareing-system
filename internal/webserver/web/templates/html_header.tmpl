@@ -8,6 +8,7 @@
 	<script src="./assets/dist/js/jquery.min.js"></script>
 	<script src="./assets/dist/js/bootstrap.bundle.min.js"></script>
 	<link href="./assets/dist/css/bootstrap.min.css" rel="stylesheet">
+	<link rel="icon" type="image/svg+xml" href="./fsvs-logo.svg">
 	<link rel="apple-touch-icon" sizes="180x180" href="./favicon-apple-touch-icon.png">
 	<link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png">
 	<link rel="icon" type="image/png" sizes="16x16" href="./favicon-16x16.png">
@@ -64,7 +65,23 @@
          <script src="./js/min/end2end_download.min.{{ template "version_number"}}.js"></script>
 {{end}}
   </head>
-  <body class="d-flex h-100 text-center text-white bg-dark">
+  <body class="d-flex h-100 text-center fsvs-body">
+  <script>
+  (function(){
+    var t = localStorage.getItem("fsvs-theme") || "dark";
+    document.documentElement.setAttribute("data-theme", t);
+    document.documentElement.setAttribute("data-bs-theme", t);
+  })();
+  function toggleFsvsTheme(){
+    var cur = document.documentElement.getAttribute("data-theme") || "dark";
+    var next = cur === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    document.documentElement.setAttribute("data-bs-theme", next);
+    localStorage.setItem("fsvs-theme", next);
+    var icon = document.getElementById("fsvs-theme-icon");
+    if (icon) { icon.className = next === "dark" ? "bi bi-sun-fill" : "bi bi-moon-stars-fill"; }
+  }
+  </script>
 {{ if .IsAdminView }}
    {{ if .IsUserTabAvailable }}
 <div style="position:fixed;top:0.5rem;right:0.75rem;z-index:9999;">
@@ -75,23 +92,20 @@
   {{ end }}
   <div class="d-flex w-100 h-100 p-3 mx-auto flex-column">
       <header class="masthead mb-auto">
-        <div  style="max-width: 80em;  margin: 0 auto;"  class="inner">
-          <h1>{{.PublicName}}</h1>
-          <nav class="nav nav-masthead justify-content-center">
+        <div  style="max-width: 80em;  margin: 0 auto;"  class="inner d-flex flex-wrap align-items-center justify-content-between gap-2">
+          <h1 class="h3 mb-0"><a href="./admin" class="fsvs-brand"><img src="./fsvs-logo.svg" alt="FSVS"><span>{{.PublicName}}</span></a></h1>
+          <nav class="nav nav-masthead justify-content-center align-items-center">
             <a class="nav-link {{ if eq .ActiveView 0}}active{{ end }}" href="./admin">Upload</a>
-            {{ if .ActiveUser.HasPermissionCreateFileRequests }}
-            <a class="nav-link {{ if eq .ActiveView 4 }}active{{ end }}" href="./filerequests">File Requests</a>
-            {{ end }}
             {{ if and .ActiveUser.HasPermissionManageUsers .IsUserTabAvailable }}
             <a class="nav-link {{ if eq .ActiveView 3 }}active{{ end }}" href="./users">Users</a>
-            {{ end }}
-            {{ if .ShowApiMenu }}
-            <a class="nav-link {{ if eq .ActiveView 2 }}active{{ end }}" href="./apiKeys">API</a>
             {{ end }}
             {{ if .ActiveUser.HasPermissionManageLogs }}
             <a class="nav-link {{ if eq .ActiveView 1 }}active{{ end }}" href="./logs">Status</a>
             {{ end }}
             {{ if .IsLogoutAvailable }}<a class="nav-link" href="#" onclick="doLogout()">Logout</a>{{ end }}
+            <button type="button" class="fsvs-theme-toggle" onclick="toggleFsvsTheme()" aria-label="Toggle light or dark theme" title="Toggle theme">
+              <i id="fsvs-theme-icon" class="bi bi-sun-fill"></i>
+            </button>
           </nav>
         </div>
       </header>
@@ -99,11 +113,21 @@
 {{ else }}
   <div class="d-flex w-100 h-100 p-3 mx-auto flex-column">
   <header class="mb-auto">
-    <div>
-      <h1><a href="/index" style="text-decoration: none;display: block;">{{.PublicName}}</a></h1>
+    <div class="d-flex align-items-center justify-content-center gap-2">
+      <h1 class="h3 mb-0"><a href="/index" class="fsvs-brand"><img src="./fsvs-logo.svg" alt="FSVS"><span>{{.PublicName}}</span></a></h1>
+      <button type="button" class="fsvs-theme-toggle" onclick="toggleFsvsTheme()" aria-label="Toggle light or dark theme" title="Toggle theme">
+        <i id="fsvs-theme-icon" class="bi bi-sun-fill"></i>
+      </button>
     </div>
   </header>
   <main>
 {{ end }}
+<script>
+  (function(){
+    var t = document.documentElement.getAttribute("data-theme") || "dark";
+    var icon = document.getElementById("fsvs-theme-icon");
+    if (icon) { icon.className = t === "dark" ? "bi bi-sun-fill" : "bi bi-moon-stars-fill"; }
+  })();
+</script>
 {{end}}
 
