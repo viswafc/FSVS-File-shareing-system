@@ -1,5 +1,7 @@
 # Multi-stage production build for FSVS (derived from Gokapi, AGPL-3.0)
-FROM golang:1.27.5-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS builder
+ARG TARGETOS
+ARG TARGETARCH
 
 WORKDIR /src
 RUN apk add --no-cache git
@@ -9,7 +11,7 @@ RUN go mod download
 
 COPY . .
 RUN go generate ./... && \
-    CGO_ENABLED=0 go build \
+    CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build \
       -ldflags="-s -w -X 'github.com/forceu/gokapi/internal/environment.IsDocker=true' -X 'github.com/forceu/gokapi/internal/environment.Builder=FSVS Docker Build'" \
       -o /out/gokapi \
       github.com/forceu/gokapi/cmd/gokapi
