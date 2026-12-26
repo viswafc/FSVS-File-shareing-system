@@ -119,8 +119,8 @@ jobs:
           mkdir -p /tmp/fsvs-ci-restore
           sudo tar -xzf /tmp/fsvs-ci/backups/fsvs-backup.tar.gz -C /tmp/fsvs-ci-restore
           sudo chown -R 10001:10001 /tmp/fsvs-ci-restore/config /tmp/fsvs-ci-restore/data
-          # Verify SQLite DB integrity after cold backup & restore
-          python3 -c "import sqlite3; c=sqlite3.connect('/tmp/fsvs-ci-restore/data/gokapi.sqlite'); res=c.execute('PRAGMA integrity_check;').fetchone()[0]; print('SQLite integrity_check:', res); assert res=='ok'"
+          # Verify SQLite DB integrity after cold backup & restore (run as root because volume is chowned to 10001)
+          sudo python3 -c "import sqlite3; c=sqlite3.connect('/tmp/fsvs-ci-restore/data/gokapi.sqlite'); res=c.execute('PRAGMA integrity_check;').fetchone()[0]; print('SQLite integrity_check:', res); assert res=='ok'"
           docker run -d --name fsvs-restore \
             -p 127.0.0.1:53842:53842 \
             -v /tmp/fsvs-ci-restore/config:/app/config \
