@@ -10,14 +10,18 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/forceu/gokapi/internal/models"
 	"github.com/forceu/gokapi/internal/webserver/headers"
 )
 
-var uploadedFiles []models.File
-var isCorrectLogin bool
-var awsConfig models.AwsConfig
+var (
+	mockMu         sync.Mutex
+	uploadedFiles  []models.File
+	isCorrectLogin bool
+	awsConfig      models.AwsConfig
+)
 
 const (
 	region     = "mock-region-1"
@@ -34,8 +38,11 @@ const IsMockApi = true
 
 // Init reads the credentials for AWS
 func Init(config models.AwsConfig) bool {
+	mockMu.Lock()
 	awsConfig = config
-	if !isValidCredentials() {
+	valid := isValidCredentialsLocked()
+	mockMu.Unlock()
+	if !valid {
 		return false
 	}
 	Upload(bytes.NewReader([]byte("test")), models.File{
@@ -50,6 +57,8 @@ func Init(config models.AwsConfig) bool {
 
 // IsAvailable returns true if valid credentials have been passed
 func IsAvailable() bool {
+	mockMu.Lock()
+	defer mockMu.Unlock()
 	return isCorrectLogin
 }
 
@@ -60,6 +69,8 @@ func IsValidLogin(config models.AwsConfig) (bool, error) {
 
 // LogOut resets the credentials
 func LogOut() {
+	mockMu.Lock()
+	defer mockMu.Unlock()
 	awsConfig = models.AwsConfig{}
 	isCorrectLogin = false
 }
@@ -70,6 +81,12 @@ func AddBucketName(file *models.File) {
 }
 
 func isValidCredentials() bool {
+	mockMu.Lock()
+	defer mockMu.Unlock()
+	return isValidCredentialsLocked()
+}
+
+func isValidCredentialsLocked() bool {
 	requiredKeys := []string{"GOKAPI_AWS_BUCKET", "GOKAPI_AWS_REGION", "GOKAPI_AWS_KEY", "GOKAPI_AWS_KEY_SECRET"}
 	requiredValues := []string{bucketName, region, accessId, accessKey}
 	for i, key := range requiredKeys {
@@ -101,11 +118,13 @@ func isValidEnv(key string) bool {
 
 // Upload uploads a file to AWS
 func Upload(input io.Reader, file models.File) (string, error) {
-	if !isValidCredentials() {
+	mockMu.Lock()
+	defer mockMu.Unlock()
+	if !isValidCredentialsLocked() {
 		return "", errors.New("invalid credentials / invalid bucket / invalid region")
 	}
 
-	if !isUploaded(file) {
+	if !isUploadedLocked(file) {
 		uploadedFiles = append(uploadedFiles, file)
 	}
 	return "", nil
@@ -113,17 +132,19 @@ func Upload(input io.Reader, file models.File) (string, error) {
 
 // Download downloads a file from AWS
 func download(writer io.WriterAt, file models.File) (int64, error) {
-	if !isValidCredentials() {
+	mockMu.Lock()
+	defer mockMu.Unlock()
+	if !isValidCredentialsLocked() {
 		return 0, errors.New("invalid credentials / invalid bucket / invalid region")
 	}
 
-	if isUploaded(file) {
+	if isUploadedLocked(file) {
 		return strconv.ParseInt(file.Size, 10, 64)
 	}
 	return 0, errors.New("file not found")
 }
 
-func isUploaded(file models.File) bool {
+func isUploadedLocked(file models.File) bool {
 	for _, element := range uploadedFiles {
 		if element.SHA1 == file.SHA1 {
 			return true
@@ -135,7 +156,10 @@ func isUploaded(file models.File) bool {
 // ServeFile either redirects the user to a pre-signed download url (default) or downloads the file and serves it as a proxy (depending
 // on configuration). Returns true if blocking operation (in order to set download status) or false if non-blocking.
 func ServeFile(w http.ResponseWriter, r *http.Request, file models.File, forceDownload bool, forceDecryption bool) (bool, error) {
-	if awsConfig.ProxyDownload {
+	mockMu.Lock()
+	proxy := awsConfig.ProxyDownload
+	mockMu.Unlock()
+	if proxy {
 		return true, proxyDownload(w, file, forceDownload)
 	}
 	return false, RedirectToDownload(w, r, file, forceDownload)
@@ -145,10 +169,14 @@ func ServeFile(w http.ResponseWriter, r *http.Request, file models.File, forceDo
 // real AWS implementation's proxy-download mode. The content is read from a local test
 // fixture at "data/<sha1>", the same convention used by Stream().
 func proxyDownload(w http.ResponseWriter, file models.File, forceDownload bool) error {
-	if !isValidCredentials() {
+	mockMu.Lock()
+	valid := isValidCredentialsLocked()
+	uploaded := valid && isUploadedLocked(file)
+	mockMu.Unlock()
+	if !valid {
 		return errors.New("invalid credentials / invalid bucket / invalid region")
 	}
-	if !isUploaded(file) {
+	if !uploaded {
 		return errors.New("file not found")
 	}
 	data, err := os.Open("data/" + file.SHA1)
@@ -164,11 +192,15 @@ func proxyDownload(w http.ResponseWriter, file models.File, forceDownload bool) 
 // RedirectToDownload creates a presigned link that is valid for 15 seconds and redirects the
 // client to this url
 func RedirectToDownload(w http.ResponseWriter, r *http.Request, file models.File, forceDownload bool) error {
-	if !isValidCredentials() {
+	mockMu.Lock()
+	valid := isValidCredentialsLocked()
+	uploaded := valid && isUploadedLocked(file)
+	mockMu.Unlock()
+	if !valid {
 		return errors.New("invalid credentials / invalid bucket / invalid region")
 	}
 
-	if isUploaded(file) {
+	if uploaded {
 		http.Redirect(w, r, "https://redirect.url", http.StatusTemporaryRedirect)
 		return nil
 	}
@@ -177,10 +209,12 @@ func RedirectToDownload(w http.ResponseWriter, r *http.Request, file models.File
 
 // FileExists returns true if the object is stored in S3
 func FileExists(file models.File) (bool, int64, error) {
-	if !isValidCredentials() {
+	mockMu.Lock()
+	defer mockMu.Unlock()
+	if !isValidCredentialsLocked() {
 		return false, 0, errors.New("invalid credentials / invalid bucket / invalid region")
 	}
-	if !isUploaded(file) {
+	if !isUploadedLocked(file) {
 		return false, 0, nil
 	}
 
@@ -189,7 +223,9 @@ func FileExists(file models.File) (bool, int64, error) {
 
 // DeleteObject deletes a file from S3
 func DeleteObject(file models.File) (bool, error) {
-	if !isValidCredentials() {
+	mockMu.Lock()
+	defer mockMu.Unlock()
+	if !isValidCredentialsLocked() {
 		return false, errors.New("invalid credentials / invalid bucket / invalid region")
 	}
 	var buffer []models.File
@@ -229,11 +265,15 @@ func GetDefaultBucketName() string {
 
 // Stream downloads a file from AWS sequentially, used for saving to a Zip file
 func Stream(writer io.Writer, file models.File) error {
-	if !isValidCredentials() {
+	mockMu.Lock()
+	valid := isValidCredentialsLocked()
+	uploaded := valid && isUploadedLocked(file)
+	mockMu.Unlock()
+	if !valid {
 		return errors.New("invalid credentials / invalid bucket / invalid region")
 	}
 
-	if isUploaded(file) {
+	if uploaded {
 		data, err := os.Open("data/" + file.SHA1)
 		if err != nil {
 			return err

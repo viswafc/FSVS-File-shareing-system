@@ -154,8 +154,131 @@ jobs:
           docker rm -f fsvs-bk-dst
           sudo rm -rf /tmp/fsvs-bk /tmp/fsvs-bk-restore /tmp/fsvs-bk.tar.gz /tmp/bk_*
 
+      - name: Trusted Caddy HTTPS Browser E2EE Round-Trip
+        run: |
+          mkdir -p /tmp/fsvs-https/config /tmp/fsvs-https/data /tmp/fsvs-https/caddy
+          PASS="$(openssl rand -base64 18)"
+          echo "::add-mask::$PASS"
+          cat > /tmp/fsvs-https/config/config.json <<'EOF'
+          {
+            "Authentication": { "Method": 0, "Username": "fsvsadmin", "OnlyRegisteredUsers": true },
+            "Port": ":53842",
+            "ServerUrl": "https://localhost/",
+            "RedirectUrl": "https://localhost/login",
+            "PublicName": "FSVS",
+            "DataDir": "/app/data",
+            "DatabaseUrl": "sqlite:///app/data/gokapi.sqlite",
+            "ConfigVersion": 23,
+            "MaxFileSizeMB": 100,
+            "MaxMemory": 50,
+            "ChunkSize": 45,
+            "MaxParallelUploads": 3,
+            "Encryption": { "Level": 5 },
+            "UseSsl": false,
+            "PicturesAlwaysLocal": true,
+            "SaveIp": false,
+            "IncludeFilename": false
+          }
+          EOF
+          cat > /tmp/fsvs-https/caddy/Caddyfile <<'EOF'
+          localhost {
+            tls internal
+            @setup path /setup*
+            respond @setup 403
+            reverse_proxy fsvs:53842 {
+              flush_interval -1
+            }
+          }
+          EOF
+          sudo chown -R 10001:10001 /tmp/fsvs-https/config /tmp/fsvs-https/data
+          docker network create fsvs-https-net
+          docker run --rm -v /tmp/fsvs-https/config:/app/config -v /tmp/fsvs-https/data:/app/data \
+            fsvs-deep:local /app/gokapi --deployment-password "$PASS"
+          docker run -d --name fsvs-https-app --network fsvs-https-net --network-alias fsvs \
+            -v /tmp/fsvs-https/config:/app/config -v /tmp/fsvs-https/data:/app/data fsvs-deep:local
+          docker run -d --name fsvs-https-caddy --network fsvs-https-net \
+            -p 127.0.0.1:443:443 -p 127.0.0.1:80:80 \
+            -v /tmp/fsvs-https/caddy/Caddyfile:/etc/caddy/Caddyfile:ro \
+            -v caddy_data:/data caddy:2-alpine
+
+          # Wait for Caddy internal CA root certificate and trust it in the OS store
+          for i in $(seq 1 30); do
+            docker exec fsvs-https-caddy test -f /data/caddy/pki/authorities/local/root.crt && break
+            sleep 0.5
+          done
+          docker cp fsvs-https-caddy:/data/caddy/pki/authorities/local/root.crt /tmp/fsvs-caddy-root.crt
+          sudo cp /tmp/fsvs-caddy-root.crt /usr/local/share/ca-certificates/fsvs-caddy-local.crt
+          sudo update-ca-certificates
+          # Wait for HTTPS login endpoint using trusted system CA (NO -k)
+          for i in $(seq 1 30); do
+            curl -sf https://localhost/login >/dev/null && break
+            sleep 0.5
+          done
+
+          # Trust Caddy root CA in Chromium's NSS DB so ignore_https_errors=False validates real TLS
+          if ! command -v certutil >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq libnss3-tools >/dev/null
+          fi
+          mkdir -p "$HOME/.pki/nssdb"
+          certutil -N --empty-password -d "sql:$HOME/.pki/nssdb" 2>/dev/null || true
+          certutil -A -n "FSVS Caddy Local CA" -t "C,," -i /tmp/fsvs-caddy-root.crt -d "sql:$HOME/.pki/nssdb"
+
+          python3 - <<PY
+          import hashlib
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright
+          payload = b"FSVS-Trusted-Caddy-HTTPS-Browser-E2EE-2026!\n"
+          orig_sha = hashlib.sha256(payload).hexdigest()
+          src = Path("/tmp/https_sample.txt"); src.write_bytes(payload)
+          with sync_playwright() as p:
+              b = p.chromium.launch(headless=True)
+              ctx = b.new_context(ignore_https_errors=False)
+              pg = ctx.new_page()
+              pg.goto("https://localhost/login", wait_until="load")
+              pg.fill("#username", "fsvsadmin"); pg.fill("#password", """${PASS}"""); pg.click("#submitbutton")
+              pg.wait_for_load_state("load"); pg.wait_for_timeout(1200)
+              cookies = ctx.cookies("https://localhost")
+              sess = [c for c in cookies if c["name"] == "session_token"]
+              assert sess and sess[0]["secure"] is True and sess[0]["httpOnly"] is True, f"Insecure cookie: {sess}"
+              print("HTTPS SESSION COOKIE SECURE & HTTPONLY: True")
+              if "/e2eSetup" in pg.url:
+                  pg.wait_for_function("() => { const x = document.getElementById('genbutton'); return x && !x.disabled; }", timeout=30000)
+                  pg.click("#genbutton"); pg.wait_for_load_state("load"); pg.wait_for_timeout(1200)
+              pg.wait_for_function("() => { const e = document.getElementById('uploadBoxTitle'); return !e || !e.textContent.includes('Please wait'); }", timeout=30000)
+              pg.locator("input.dz-hidden-input, input[type='file']").first.set_input_files(str(src))
+              url = ""
+              for _ in range(50):
+                  ls = pg.locator("a[id^='url-href-']")
+                  if ls.count() > 0:
+                      url = ls.first.get_attribute("href") or ""
+                      if "#" in url: break
+                  pg.wait_for_timeout(300)
+              assert url.startswith("https://localhost/") and "#" in url, "Unexpected share URL scheme"
+              print("HTTPS EXTERNAL SHARE URL SCHEME & FRAGMENT: True")
+              # Separate context download with strict TLS verification
+              ctx2 = b.new_context(ignore_https_errors=False, accept_downloads=True)
+              pg2 = ctx2.new_page()
+              pg2.goto(url, wait_until="load")
+              pg2.wait_for_timeout(1500)
+              btn = pg2.locator("#downloadButton, button:has-text('Download'), a:has-text('Download')").first
+              with pg2.expect_download(timeout=30000) as dl_info:
+                  btn.click()
+              out = Path("/tmp/https_downloaded.txt")
+              dl_info.value.save_as(str(out))
+              got_sha = hashlib.sha256(out.read_bytes()).hexdigest()
+              print("TRUSTED HTTPS BROWSER E2EE SHA-256 MATCH:", got_sha == orig_sha)
+              assert got_sha == orig_sha, "HTTPS E2EE hash mismatch!"
+              b.close()
+          PY
+          docker rm -f fsvs-https-caddy fsvs-https-app
+          docker network rm fsvs-https-net
+          docker volume rm caddy_data >/dev/null 2>&1 || true
+          sudo rm -rf /tmp/fsvs-https /tmp/fsvs-caddy-root.crt /tmp/https_*
+
       - name: Cleanup
         if: always()
         run: |
-          docker rm -f fsvs-bk-src fsvs-bk-dst >/dev/null 2>&1 || true
-          sudo rm -rf /tmp/fsvs-bk /tmp/fsvs-bk-restore /tmp/fsvs-bk.tar.gz /tmp/bk_*
+          docker rm -f fsvs-bk-src fsvs-bk-dst fsvs-https-caddy fsvs-https-app >/dev/null 2>&1 || true
+          docker network rm fsvs-https-net >/dev/null 2>&1 || true
+          docker volume rm caddy_data >/dev/null 2>&1 || true
+          sudo rm -rf /tmp/fsvs-bk /tmp/fsvs-bk-restore /tmp/fsvs-bk.tar.gz /tmp/bk_* /tmp/fsvs-https /tmp/fsvs-caddy-root.crt /tmp/https_*
