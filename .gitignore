@@ -20,6 +20,7 @@ custom/
 .env
 .env.*
 !.env.dist
+!.env.example
 *.secret
 *.sqlite
 *.sqlite-wal
