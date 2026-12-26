@@ -39,6 +39,8 @@
   - `1 MB`: enc+upload `0.53s` (`1.9 MB/s`), dl+dec `1.12s` (`0.9 MB/s`), SHA-256 match.
   - `10 MB`: enc+upload `1.38s` (`7.2 MB/s`), dl+dec `2.00s` (`5.0 MB/s`), SHA-256 match.
   - `50 MB`: enc+upload `5.85s` (`8.5 MB/s`), dl+dec `8.24s` (`6.1 MB/s`), SHA-256 match.
+  - `95 MB`: enc+upload `10.51s` (`9.0 MB/s`), dl+dec `14.50s` (`6.6 MB/s`), SHA-256 match.
+  - Boundary (`MaxFileSizeMB=100`): `101 MB` rejected safely; exact `100 MiB` plaintext returns `400 Bad Request` due to E2EE ciphertext framing overhead.
 - **Bounded HTTP load (`tests/e2e/test_fsvs_load.py`, local Windows):**
   - `1` client: `106.5 RPS`, p50 `2.7ms`, p95 `24.2ms`, `0` errors.
   - `5` clients: `520.9 RPS`, p50 `5.2ms`, p95 `9.7ms`, `0` errors.

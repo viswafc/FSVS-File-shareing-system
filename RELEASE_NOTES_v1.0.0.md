@@ -21,7 +21,7 @@ Built on [Gokapi](https://github.com/Forceu/Gokapi) (`v2.2.5-dev`) · Licensed u
 - Cross-browser Playwright E2EE: **Chromium (5/5), Firefox (1/1), WebKit (1/1) PASS** (exact SHA-256 match, zero plaintext uploaded, zero URL fragment leak, zero console errors).
 - Trusted Caddy HTTPS browser E2EE (`ignore_https_errors=False`): **PASS** (`Secure` + `HttpOnly` cookie, external `https://` share URL, exact SHA-256 match).
 - Full E2EE cold backup → clean restore → original share link decrypt: **PASS** (exact SHA-256 match).
-- Large-file browser E2EE (Chromium local Windows): `1 MB` (`0.53s`/`1.12s`), `10 MB` (`1.38s`/`2.00s`), `50 MB` (`5.85s`/`8.24s`), all SHA-256 match.
+- Large-file browser E2EE (Chromium local Windows): `1 MB` (`0.53s`/`1.12s`), `10 MB` (`1.38s`/`2.00s`), `50 MB` (`5.85s`/`8.24s`), `95 MB` (`10.51s`/`14.50s`), all SHA-256 match (`101 MB` rejected safely; exact `100 MiB` rejected with `400` due to E2EE framing overhead under `MaxFileSizeMB=100`).
 - Bounded HTTP load & concurrency: `25` clients / `0` errors (`904.8 RPS` peak at 10 clients); 10 concurrent 1-time download workers → **`1 × HTTP 200`, `9 × HTTP 404`**.
 - `sio-go` AES-256-GCM throughput (Windows local): `250.3 / 596.9 MB/s` (1 MB), `398.6 / 425.9 MB/s` (10 MB), `373.6 / 490.6 MB/s` (100 MB).
 

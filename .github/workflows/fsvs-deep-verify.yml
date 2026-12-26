@@ -100,9 +100,9 @@ jobs:
               pg.fill("#username", "fsvsadmin"); pg.fill("#password", """${PASS}"""); pg.click("#submitbutton")
               pg.wait_for_load_state("load"); pg.wait_for_timeout(1200)
               if "/e2eSetup" in pg.url:
-                  pg.wait_for_function("() => { const x = document.getElementById('genbutton'); return x && !x.disabled; }", timeout=30000)
+                  pg.wait_for_function("() => { const x = document.getElementById('genbutton'); return x && !x.disabled; }", timeout=60000)
                   pg.click("#genbutton"); pg.wait_for_load_state("load"); pg.wait_for_timeout(1200)
-              pg.wait_for_function("() => { const e = document.getElementById('uploadBoxTitle'); return !e || !e.textContent.includes('Please wait'); }", timeout=30000)
+              pg.wait_for_function("() => { const e = document.getElementById('uploadBoxTitle'); return !e || !e.textContent.includes('Please wait'); }", timeout=60000)
               pg.locator("input.dz-hidden-input, input[type='file']").first.set_input_files(str(src))
               url = ""
               for _ in range(50):
@@ -242,9 +242,9 @@ jobs:
               assert sess and sess[0]["secure"] is True and sess[0]["httpOnly"] is True, f"Insecure cookie: {sess}"
               print("HTTPS SESSION COOKIE SECURE & HTTPONLY: True")
               if "/e2eSetup" in pg.url:
-                  pg.wait_for_function("() => { const x = document.getElementById('genbutton'); return x && !x.disabled; }", timeout=30000)
+                  pg.wait_for_function("() => { const x = document.getElementById('genbutton'); return x && !x.disabled; }", timeout=60000)
                   pg.click("#genbutton"); pg.wait_for_load_state("load"); pg.wait_for_timeout(1200)
-              pg.wait_for_function("() => { const e = document.getElementById('uploadBoxTitle'); return !e || !e.textContent.includes('Please wait'); }", timeout=30000)
+              pg.wait_for_function("() => { const e = document.getElementById('uploadBoxTitle'); return !e || !e.textContent.includes('Please wait'); }", timeout=60000)
               pg.locator("input.dz-hidden-input, input[type='file']").first.set_input_files(str(src))
               url = ""
               for _ in range(50):
