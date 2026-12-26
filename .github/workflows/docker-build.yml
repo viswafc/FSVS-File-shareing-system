@@ -40,7 +40,7 @@ jobs:
         run: docker images ghcr.io/viswafc/fsvs-file-shareing-system:dev --format "Image={{.Repository}}:{{.Tag}} Size={{.Size}}"
 
       - name: Run Trivy vulnerability scan (HIGH/CRITICAL report)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ghcr.io/viswafc/fsvs-file-shareing-system:dev
           format: table
