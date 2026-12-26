@@ -268,7 +268,9 @@ jobs:
           LOGIN_HTML=$(curl -sS --cacert "$CA" --resolve fsvs.local:8443:127.0.0.1 -c "$CJ" https://fsvs.local:8443/login)
           CSRF=$(echo "$LOGIN_HTML" | sed -n 's/.*name="csrf-token" value="\([^"]*\)".*/\1/p')
           SET_COOKIE=$(curl -sS --cacert "$CA" --resolve fsvs.local:8443:127.0.0.1 -D - -o /dev/null -b "$CJ" -c "$CJ" \
-            -d "username=fsvsadmin&password=${FSVS_HTTPS_PASS}&csrf-token=${CSRF}" \
+            --data-urlencode "username=fsvsadmin" \
+            --data-urlencode "password=${FSVS_HTTPS_PASS}" \
+            --data-urlencode "csrf-token=${CSRF}" \
             https://fsvs.local:8443/login | grep -i "^set-cookie: session_token=")
           echo "Session cookie attributes verified (value redacted)."
           echo "$SET_COOKIE" | grep -qi "HttpOnly"
