@@ -1,0 +1,49 @@
+name: FSVS Docker Image
+
+on:
+  push:
+    branches: [ main, "feat/**" ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  docker-build-and-scan:
+    name: Build & Scan Docker Image (amd64)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build FSVS image (no push on PR / feature branch)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: |
+            ghcr.io/viswafc/fsvs-file-shareing-system:sha-${{ github.sha }}
+            ghcr.io/viswafc/fsvs-file-shareing-system:dev
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Report image size
+        run: docker images ghcr.io/viswafc/fsvs-file-shareing-system:dev --format "Image={{.Repository}}:{{.Tag}} Size={{.Size}}"
+
+      - name: Run Trivy vulnerability scan (HIGH/CRITICAL report)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ghcr.io/viswafc/fsvs-file-shareing-system:dev
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"

@@ -1,0 +1,32 @@
+# Optional HTTPS production deployment using Caddy as reverse proxy.
+# Copy Caddyfile.example -> Caddyfile and set FSVS_DOMAIN in .env before running:
+#   docker compose -f compose.yaml -f compose.prod.yaml up -d
+services:
+  fsvs:
+    ports: []
+    expose:
+      - "53842"
+    environment:
+      GOKAPI_ALLOW_EXTERNAL_SETUP: "false"
+      GOKAPI_TRUSTED_PROXIES: "172.16.0.0/12"
+
+  caddy:
+    image: caddy:2.9-alpine
+    container_name: fsvs-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      fsvs:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  caddy-data:
+  caddy-config:

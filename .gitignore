@@ -20,6 +20,7 @@ custom/
 .env
 .env.*
 !.env.dist
+!.env.example
 *.secret
 *.sqlite
 *.sqlite-wal
@@ -29,5 +30,6 @@ custom/
 *.key
 *.pem
 .venv-e2e/
+HANDOVER.md
 *.log
 *.out

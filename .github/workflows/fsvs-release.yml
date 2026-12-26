@@ -1,0 +1,130 @@
+name: FSVS Release Build (Multi-Platform)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version label (dry-run artifacts only, does NOT publish a GitHub Release)"
+        required: false
+        default: "v1.0.0-rc"
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build-release-archives:
+    name: Build Archive (${{ matrix.goos }}/${{ matrix.goarch }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - goos: windows
+            goarch: amd64
+            ext: .exe
+            archive: zip
+          - goos: linux
+            goarch: amd64
+            ext: ""
+            archive: tar.gz
+          - goos: linux
+            goarch: arm64
+            ext: ""
+            archive: tar.gz
+          - goos: darwin
+            goarch: amd64
+            ext: ""
+            archive: tar.gz
+          - goos: darwin
+            goarch: arm64
+            ext: ""
+            archive: tar.gz
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Generate assets and WASM
+        run: go generate ./...
+
+      - name: Build stripped native binary
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          VER="${{ github.event.inputs.version || github.ref_name }}"
+          OUT_DIR="dist/fsvs-${VER}-${{ matrix.goos }}-${{ matrix.goarch }}"
+          mkdir -p "$OUT_DIR"
+          go build -trimpath -ldflags="-s -w -X 'github.com/forceu/gokapi/internal/environment.BuildTime=$(date -u +%Y-%m-%dT%H:%M:%SZ)'" \
+            -o "${OUT_DIR}/fsvs${{ matrix.ext }}" \
+            github.com/forceu/gokapi/cmd/gokapi
+          cp LICENSE.md README.md .env.example DEPLOYMENT.md BACKUP_RESTORE.md "$OUT_DIR/"
+          # Safety check: ensure no private/runtime files exist in archive staging dir
+          if find "$OUT_DIR" \( -name "HANDOVER.md" -o -name ".env" -o -name "*.sqlite*" -o -name "*.key" -o -name "*.pem" \) | grep -q .; then
+            echo "ERROR: Forbidden file detected in release staging directory!"
+            exit 1
+          fi
+          if [ "${{ matrix.archive }}" = "zip" ]; then
+            (cd dist && zip -rq "fsvs-${VER}-${{ matrix.goos }}-${{ matrix.goarch }}.zip" "fsvs-${VER}-${{ matrix.goos }}-${{ matrix.goarch }}")
+          else
+            tar -czf "dist/fsvs-${VER}-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz" -C dist "fsvs-${VER}-${{ matrix.goos }}-${{ matrix.goarch }}"
+          fi
+          rm -rf "$OUT_DIR"
+
+      - name: Upload platform archive artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fsvs-archive-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*
+          retention-days: 14
+
+  checksums-and-sbom:
+    name: SHA-256 Checksums, SBOM & Archive Audit
+    needs: build-release-archives
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-dist
+          merge-multiple: true
+
+      - name: Audit archive contents & generate SHA256SUMS.txt
+        run: |
+          cd release-dist
+          for f in *.tar.gz *.zip; do
+            echo "=== $f ==="
+            if [[ "$f" == *.zip ]]; then
+              unzip -l "$f"
+              ! unzip -l "$f" | grep -Eq "HANDOVER\.md|\.sqlite|\.key$|\.pem$|/\.env$"
+            else
+              tar -tzf "$f"
+              ! tar -tzf "$f" | grep -Eq "HANDOVER\.md|\.sqlite|\.key$|\.pem$|/\.env$"
+            fi
+          done
+          sha256sum *.tar.gz *.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Generate CycloneDX SBOM (Go modules)
+        uses: anchore/sbom-action@v0
+        with:
+          format: cyclonedx-json
+          output-file: release-dist/fsvs-sbom.cdx.json
+
+      - name: Upload checksums and SBOM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fsvs-release-metadata
+          path: |
+            release-dist/SHA256SUMS.txt
+            release-dist/fsvs-sbom.cdx.json
+          retention-days: 14

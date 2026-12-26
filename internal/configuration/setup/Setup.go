@@ -50,7 +50,7 @@ var webserverDirEmb embed.FS
 //go:embed templates
 var templateFolderEmbedded embed.FS
 
-var srv http.Server
+var srv *http.Server
 var isInitialSetup = true
 var credentialUsername string
 var credentialPassword string
@@ -129,12 +129,13 @@ func startSetupWebserver() {
 	mux.HandleFunc("/setup/testaws", basicAuth(handleTestAws))
 
 	bindAddr := getSetupBindAddress(port)
-	srv = http.Server{
+	localSrv := &http.Server{
 		Addr:         bindAddr,
 		ReadTimeout:  2 * time.Minute,
 		WriteTimeout: 2 * time.Minute,
 		Handler:      mux,
 	}
+	srv = localSrv
 	if debugDisableAuth || strings.HasPrefix(bindAddr, "127.0.0.1:") {
 		fmt.Println("Setup wizard is bound to localhost only for security.")
 		fmt.Println("Please open http://127.0.0.1:" + port + "/setup to setup FSVS.")
@@ -152,7 +153,7 @@ func startSetupWebserver() {
 		}
 		log.Fatalf("Setup Webserver: %v", err)
 	}
-	err = srv.Serve(listener)
+	err = localSrv.Serve(listener)
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("Setup Webserver: %v", err)
 	}

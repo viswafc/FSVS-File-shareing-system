@@ -1,0 +1,33 @@
+# Example Caddyfile for FSVS HTTPS Reverse Proxy
+# Replace share.example.com with your domain before use.
+share.example.com {
+	encode gzip zstd
+
+	# Block any accidental access to the setup wizard over the public proxy
+	@setup path /setup /setup/*
+	respond @setup 403
+
+	# Large upload & SSE streaming support
+	request_body {
+		max_size 1GB
+	}
+
+	reverse_proxy fsvs:53842 {
+		# Disable buffering so SSE (/uploadStatus) and large downloads stream smoothly
+		flush_interval -1
+		header_up X-Real-IP {remote_host}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+	}
+
+	# Note: HTTP browsers do not send URL # fragments (which hold E2EE keys) to the server.
+	log {
+		output stdout
+		format json
+	}
+}
