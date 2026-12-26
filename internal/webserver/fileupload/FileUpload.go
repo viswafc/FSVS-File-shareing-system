@@ -128,13 +128,48 @@ func CompleteChunk(chunkId string, header chunking.FileHeader, userId int, confi
 	return storage.NewFileFromChunk(chunkId, header, userId, config)
 }
 
+const (
+	minExpiryDuration = 1 * time.Minute
+	maxExpiryDuration = 3650 * 24 * time.Hour // 10 years
+)
+
+// ParseExpiryDuration parses a flexible expiration duration string such as
+// "5m", "15m", "30m", "1h", "6h", "12h", "24h", "7d", "30d", or any valid Go
+// duration string within [1m, 3650d].
+func ParseExpiryDuration(raw string) (time.Duration, error) {
+	if raw == "" {
+		return 0, errors.New("empty expiry duration")
+	}
+	var dur time.Duration
+	var err error
+	if len(raw) > 1 && (raw[len(raw)-1] == 'd' || raw[len(raw)-1] == 'D') {
+		days, parseErr := strconv.Atoi(raw[:len(raw)-1])
+		if parseErr != nil || days <= 0 {
+			return 0, errors.New("invalid day duration")
+		}
+		dur = time.Duration(days) * 24 * time.Hour
+	} else {
+		dur, err = time.ParseDuration(raw)
+		if err != nil {
+			return 0, err
+		}
+	}
+	if dur < minExpiryDuration {
+		return 0, errors.New("expiry duration must be at least 1 minute")
+	}
+	if dur > maxExpiryDuration {
+		return 0, errors.New("expiry duration exceeds maximum of 3650 days")
+	}
+	return dur, nil
+}
+
 // CreateUploadConfig populates a new models.UploadParameters struct
 func CreateUploadConfig(allowedDownloads, expiryDays int, password string, unlimitedTime, unlimitedDownload, isEnd2End bool, realSize int64, fileRequestId string) models.UploadParameters {
 	settings := configuration.Get()
 	return models.UploadParameters{
 		AllowedDownloads:    allowedDownloads,
 		Expiry:              expiryDays,
-		ExpiryTimestamp:     time.Now().Add(time.Duration(expiryDays) * time.Hour * 24).Unix(),
+		ExpiryTimestamp:     time.Now().UTC().Add(time.Duration(expiryDays) * time.Hour * 24).Unix(),
 		Password:            password,
 		ExternalUrl:         settings.ServerUrl,
 		MaxMemory:           settings.MaxMemory,
@@ -154,6 +189,8 @@ func parseConfig(values formOrHeader) (models.UploadParameters, error) {
 	}
 	allowedDownloads := values.Get("allowedDownloads")
 	expiryDays := values.Get("expiryDays")
+	expiryDurationRaw := values.Get("expiryDuration")
+	expirySecondsRaw := values.Get("expirySeconds")
 	password := values.Get("password")
 	allowedDownloadsInt, err := strconv.Atoi(allowedDownloads)
 	if err != nil {
@@ -170,8 +207,31 @@ func parseConfig(values formOrHeader) (models.UploadParameters, error) {
 	if allowedDownloadsInt == 0 {
 		unlimitedDownload = true
 	}
-	if expiryDaysInt == 0 {
+	if expiryDaysInt == 0 && expiryDurationRaw == "" && expirySecondsRaw == "" {
 		unlimitedTime = true
+	}
+
+	var customExpiryDur time.Duration
+	hasCustomExpiry := false
+	if !unlimitedTime && expiryDurationRaw != "" {
+		customExpiryDur, err = ParseExpiryDuration(expiryDurationRaw)
+		if err != nil {
+			return models.UploadParameters{}, err
+		}
+		hasCustomExpiry = true
+	} else if !unlimitedTime && expirySecondsRaw != "" {
+		secs, parseErr := strconv.ParseInt(expirySecondsRaw, 10, 64)
+		if parseErr != nil {
+			return models.UploadParameters{}, errors.New("invalid expirySeconds value")
+		}
+		customExpiryDur = time.Duration(secs) * time.Second
+		if customExpiryDur < minExpiryDuration {
+			return models.UploadParameters{}, errors.New("expiry duration must be at least 1 minute")
+		}
+		if customExpiryDur > maxExpiryDuration {
+			return models.UploadParameters{}, errors.New("expiry duration exceeds maximum of 3650 days")
+		}
+		hasCustomExpiry = true
 	}
 
 	var isEnd2End bool
@@ -184,7 +244,11 @@ func parseConfig(values formOrHeader) (models.UploadParameters, error) {
 			return models.UploadParameters{}, err
 		}
 	}
-	return CreateUploadConfig(allowedDownloadsInt, expiryDaysInt, password, unlimitedTime, unlimitedDownload, isEnd2End, realSize, ""), nil
+	cfg := CreateUploadConfig(allowedDownloadsInt, expiryDaysInt, password, unlimitedTime, unlimitedDownload, isEnd2End, realSize, "")
+	if hasCustomExpiry {
+		cfg.ExpiryTimestamp = time.Now().UTC().Add(customExpiryDur).Unix()
+	}
+	return cfg, nil
 }
 
 type formOrHeader interface {

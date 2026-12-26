@@ -93,6 +93,13 @@
   <span id="errormessage" ></span>
 </div>
 		<br><br>
+		<div id="fsvs-activity-summary" class="fsvs-stats-grid mb-3" aria-label="File activity summary">
+		  <div class="fsvs-stat-card"><span class="fsvs-stat-label">Active Files</span><strong id="fsvs-stat-active">0</strong></div>
+		  <div class="fsvs-stat-card"><span class="fsvs-stat-label">Expiring Soon</span><strong id="fsvs-stat-soon">0</strong></div>
+		  <div class="fsvs-stat-card"><span class="fsvs-stat-label">Total Downloads</span><strong id="fsvs-stat-downloads">0</strong></div>
+		  <div class="fsvs-stat-card"><span class="fsvs-stat-label">Remaining</span><strong id="fsvs-stat-remaining">0</strong></div>
+		  <div class="fsvs-stat-card"><span class="fsvs-stat-label">Storage Used</span><strong id="fsvs-stat-storage">0 B</strong></div>
+		</div>
 		<div class="table-responsive">
 			<table id="maintable" class="table table-dark">
 				<thead>
@@ -111,7 +118,7 @@
 	{{ if not (or .IsPendingDeletion .IsFileRequest) }}	
 		{{ if  or (gt .ExpireAt $.TimeNow) (.UnlimitedTime) }}
 			{{ if or (gt .DownloadsRemaining 0) (.UnlimitedDownloads) }}
-					<tr id="row-{{ .Id }}">
+					<tr id="row-{{ .Id }}" data-fsvs-row="1" data-size-bytes="{{ .SizeBytes }}" data-expire="{{ if .UnlimitedTime }}0{{ else }}{{ .ExpireAt }}{{ end }}" data-downloads="{{ .DownloadCount }}" data-remaining="{{ if .UnlimitedDownloads }}-1{{ else }}{{ .DownloadsRemaining }}{{ end }}">
 						<td id="cell-name-{{ .Id }}">{{ .Name }}</td>
 						<td data-order="{{ .SizeBytes }}">{{ .Size }}</td>
 				{{ if .UnlimitedDownloads }}
@@ -120,9 +127,9 @@
 						<td id="cell-downloadsRemaining-{{ .Id }}">{{ .DownloadsRemaining }}</td>
 				{{ end }}
 				{{ if .UnlimitedTime }}
-						<td>Unlimited</td>
+						<td>Unlimited <span class="badge bg-success-subtle text-success fsvs-status-badge">Active</span></td>
 				{{ else }}
-						<td><span id="cell-expireatstring-{{ .Id }}"></span></td>
+						<td><span id="cell-expireatstring-{{ .Id }}"></span><div class="fsvs-countdown small text-muted" data-expire-ts="{{ .ExpireAt }}"></div></td>
 						 <script>insertFormattedDate({{ .ExpireAt }}, "cell-expireatstring-{{ .Id }}");</script>
 				{{ end }}
 						<td id="cell-downloads-{{ .Id }}">{{ .DownloadCount }}</td>
@@ -164,8 +171,91 @@
 	  Warning! This server is using a deprecated feature. Detailed information can be found in the system logs.
 	</div>
 	<div id="qroverlay">
-	  <div id="qrcode"></div>
+	  <div class="fsvs-qr-card" onclick="event.stopPropagation()">
+	    <h5 class="mb-2 fw-bold">Share via QR Code</h5>
+	    <div id="qrcode"></div>
+	    <p class="fsvs-qr-warning mt-3 mb-3">
+	      <i class="bi bi-shield-exclamation"></i> Anyone with this QR code may access the shared file, subject to its password, download limit, and expiration. Generated locally in your browser.
+	    </p>
+	    <div class="d-flex justify-content-center gap-2 flex-wrap">
+	      <button type="button" class="btn btn-primary btn-sm" onclick="fsvsCopyQrUrl()"><i class="bi bi-clipboard"></i> Copy Link</button>
+	      <button type="button" class="btn btn-outline-secondary btn-sm" onclick="fsvsSaveQrPng()"><i class="bi bi-download"></i> Save PNG</button>
+	      <button type="button" class="btn btn-outline-secondary btn-sm" onclick="document.getElementById('qroverlay').style.display='none'">Close</button>
+	    </div>
+	  </div>
 	</div>
+	<script>
+	var _fsvsLastQrUrl = "";
+	var _origShowQrCode = window.showQrCode;
+	window.fsvsCopyQrUrl = function() {
+	  if (!_fsvsLastQrUrl || !navigator.clipboard) return;
+	  navigator.clipboard.writeText(_fsvsLastQrUrl).then(function() {
+	    if (typeof showToast === "function") showToast("Sharing link copied");
+	  });
+	};
+	window.fsvsSaveQrPng = function() {
+	  var canvas = document.querySelector("#qrcode canvas");
+	  var img = document.querySelector("#qrcode img");
+	  var url = canvas ? canvas.toDataURL("image/png") : (img ? img.src : "");
+	  if (!url) return;
+	  var a = document.createElement("a");
+	  a.href = url;
+	  a.download = "fsvs-share-qr.png";
+	  a.click();
+	};
+	(function() {
+	  function fmtBytes(b) {
+	    if (!b || b <= 0) return "0 B";
+	    var u = ["B","KB","MB","GB","TB"], i = Math.floor(Math.log(b) / Math.log(1024));
+	    return (b / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1) + " " + u[i];
+	  }
+	  function fmtCountdown(sec) {
+	    if (sec <= 0) return "Expired";
+	    var d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+	    if (d > 0) return d + "d " + h + "h remaining";
+	    if (h > 0) return h + "h " + m + "m remaining";
+	    if (m > 0) return m + "m " + s + "s remaining";
+	    return s + "s remaining";
+	  }
+	  function updateDashboard() {
+	    var rows = document.querySelectorAll("tr[data-fsvs-row='1']");
+	    var now = Math.floor(Date.now() / 1000);
+	    var active = 0, soon = 0, dl = 0, rem = 0, bytes = 0, unlimRem = false;
+	    rows.forEach(function(r) {
+	      active++;
+	      var exp = parseInt(r.getAttribute("data-expire") || "0", 10);
+	      var sz = parseInt(r.getAttribute("data-size-bytes") || "0", 10);
+	      var d = parseInt(r.getAttribute("data-downloads") || "0", 10);
+	      var rm = parseInt(r.getAttribute("data-remaining") || "0", 10);
+	      bytes += sz; dl += d;
+	      if (rm < 0) { unlimRem = true; } else { rem += rm; }
+	      if (exp > 0 && exp - now > 0 && exp - now < 86400) soon++;
+	    });
+	    var set = function(id, val) { var el = document.getElementById(id); if (el) el.textContent = val; };
+	    set("fsvs-stat-active", active);
+	    set("fsvs-stat-soon", soon);
+	    set("fsvs-stat-downloads", dl);
+	    set("fsvs-stat-remaining", unlimRem ? rem + "+" : rem);
+	    set("fsvs-stat-storage", fmtBytes(bytes));
+	    document.querySelectorAll(".fsvs-countdown[data-expire-ts]").forEach(function(el) {
+	      var ts = parseInt(el.getAttribute("data-expire-ts") || "0", 10);
+	      var diff = ts - now;
+	      var label = fmtCountdown(diff);
+	      var cls = diff <= 0 ? "bg-danger" : (diff < 86400 ? "bg-warning text-dark" : "bg-success");
+	      var status = diff <= 0 ? "Expired" : (diff < 86400 ? "Expiring soon" : "Active");
+	      el.innerHTML = "<span class='badge " + cls + " me-1'>" + status + "</span>" + label;
+	    });
+	  }
+	  document.addEventListener("DOMContentLoaded", function() {
+	    if (typeof window.showQrCode === "function") {
+	      var orig = window.showQrCode;
+	      window.showQrCode = function(url) { _fsvsLastQrUrl = url || ""; return orig(url); };
+	    }
+	    updateDashboard();
+	    setInterval(updateDashboard, 1000);
+	  });
+	})();
+	</script>
 
 	<script src="./js/min/admin.min.{{ template "version_number"}}.js"></script>
 	<script>

@@ -40,9 +40,8 @@ jobs:
       - name: Generate assets and compile WASM modules
         run: go generate ./...
 
-      - name: Run go vet (advisory for pre-existing upstream findings)
+      - name: Run go vet
         run: go vet --tags=test,awsmock ./...
-        continue-on-error: true
 
       - name: Build server binary (CGO_ENABLED=0)
         env:
