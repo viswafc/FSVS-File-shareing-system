@@ -309,7 +309,7 @@ func TestLoginCorrect(t *testing.T) {
 		RedirectUrl: "admin",
 		Method:      "POST",
 		Cookies:     cookies,
-		PostValues:  []test.PostBody{{"username", "test"}, {"password", "adminadmin"}, {"csrf-token", token}},
+		PostValues:  []test.PostBody{{Key: "username", Value: "test"}, {Key: "password", Value: "adminadmin"}, {Key: "csrf-token", Value: token}},
 	})
 }
 
@@ -322,7 +322,7 @@ func TestLoginIncorrectPassword(t *testing.T) {
 		IsHtml:          true,
 		Method:          "POST",
 		Cookies:         cookies,
-		PostValues:      []test.PostBody{{"username", "test"}, {"password", "incorrect"}, {"csrf-token", token}},
+		PostValues:      []test.PostBody{{Key: "username", Value: "test"}, {Key: "password", Value: "incorrect"}, {Key: "csrf-token", Value: token}},
 	})
 	cookies, token = generateCsrfCookieAndToken(csrftoken.TypeLogin)
 	test.HttpPageResult(t, test.HttpTestConfig{
@@ -331,7 +331,7 @@ func TestLoginIncorrectPassword(t *testing.T) {
 		IsHtml:          true,
 		Method:          "POST",
 		Cookies:         cookies,
-		PostValues:      []test.PostBody{{"username", "test"}, {"password", "incorrect"}, {"csrf-token", "incorrect"}},
+		PostValues:      []test.PostBody{{Key: "username", Value: "test"}, {Key: "password", Value: "incorrect"}, {Key: "csrf-token", Value: "incorrect"}},
 	})
 }
 func TestLoginIncorrectUsername(t *testing.T) {
@@ -343,7 +343,7 @@ func TestLoginIncorrectUsername(t *testing.T) {
 		IsHtml:          true,
 		Method:          "POST",
 		Cookies:         cookies,
-		PostValues:      []test.PostBody{{"username", "incorrect"}, {"password", "incorrect"}, {"csrf-token", token}},
+		PostValues:      []test.PostBody{{Key: "username", Value: "incorrect"}, {Key: "password", Value: "incorrect"}, {Key: "csrf-token", Value: token}},
 	})
 	cookies, token = generateCsrfCookieAndToken(csrftoken.TypeLogin)
 	test.HttpPageResult(t, test.HttpTestConfig{
@@ -352,7 +352,7 @@ func TestLoginIncorrectUsername(t *testing.T) {
 		IsHtml:          true,
 		Method:          "POST",
 		Cookies:         cookies,
-		PostValues:      []test.PostBody{{"username", "incorrect"}, {"password", "incorrect"}, {"csrf-token", "incorrect"}},
+		PostValues:      []test.PostBody{{Key: "username", Value: "incorrect"}, {Key: "password", Value: "incorrect"}, {Key: "csrf-token", Value: "incorrect"}},
 	})
 	cookies, token = generateCsrfCookieAndToken(csrftoken.TypeLogin)
 	test.HttpPageResult(t, test.HttpTestConfig{
@@ -360,7 +360,7 @@ func TestLoginIncorrectUsername(t *testing.T) {
 		RequiredContent: []string{"The login session expired due to inactivity. Please try again."},
 		IsHtml:          true,
 		Method:          "POST",
-		PostValues:      []test.PostBody{{"username", "incorrect"}, {"password", "incorrect"}, {"csrf-token", token}},
+		PostValues:      []test.PostBody{{Key: "username", Value: "incorrect"}, {Key: "password", Value: "incorrect"}, {Key: "csrf-token", Value: token}},
 	})
 }
 
@@ -458,7 +458,7 @@ func TestDownloadPageIncorrectPassword(t *testing.T) {
 		IsHtml:          true,
 		RequiredContent: []string{"Incorrect password!"},
 		Method:          "POST",
-		PostValues:      []test.PostBody{{"password", "incorrect"}},
+		PostValues:      []test.PostBody{{Key: "password", Value: "incorrect"}},
 	})
 }
 
@@ -468,7 +468,7 @@ func TestDownloadIncorrectPasswordCookie(t *testing.T) {
 		Url:             "http://127.0.0.1:53843/d?id=jpLXGJKigM4hjtA6T6sN",
 		IsHtml:          true,
 		RequiredContent: []string{"Password required"},
-		Cookies:         []test.Cookie{{"pjpLXGJKigM4hjtA6T6sN", "invalid"}},
+		Cookies:         []test.Cookie{{Name: "pjpLXGJKigM4hjtA6T6sN", Value: "invalid"}},
 	})
 }
 
@@ -477,7 +477,7 @@ func TestDownloadIncorrectPassword(t *testing.T) {
 	test.HttpPageResult(t, test.HttpTestConfig{
 		Url:         "http://127.0.0.1:53843/downloadFile?id=jpLXGJKigM4hjtA6T6sN",
 		RedirectUrl: "d?id=jpLXGJKigM4hjtA6T6sN",
-		Cookies:     []test.Cookie{{"pjpLXGJKigM4hjtA6T6sN", "invalid"}},
+		Cookies:     []test.Cookie{{Name: "pjpLXGJKigM4hjtA6T6sN", Value: "invalid"}},
 	})
 }
 
@@ -488,7 +488,7 @@ func TestDownloadCorrectPassword(t *testing.T) {
 		Url:         "http://127.0.0.1:53843/d?id=jpLXGJKigM4hjtA6T6sN2",
 		RedirectUrl: "d?id=jpLXGJKigM4hjtA6T6sN2",
 		Method:      "POST",
-		PostValues:  []test.PostBody{{"password", "123"}},
+		PostValues:  []test.PostBody{{Key: "password", Value: "123"}},
 	})
 	pwCookie := ""
 	for _, cookie := range cookies {
@@ -505,13 +505,13 @@ func TestDownloadCorrectPassword(t *testing.T) {
 		Url:             "http://127.0.0.1:53843/d?id=jpLXGJKigM4hjtA6T6sN2",
 		IsHtml:          true,
 		RequiredContent: []string{"smallfile"},
-		Cookies:         []test.Cookie{{"pjpLXGJKigM4hjtA6T6sN2", pwCookie}},
+		Cookies:         []test.Cookie{{Name: "pjpLXGJKigM4hjtA6T6sN2", Value: pwCookie}},
 	})
 	// Download correct password
 	test.HttpPageResult(t, test.HttpTestConfig{
 		Url:             "http://127.0.0.1:53843/downloadFile?id=jpLXGJKigM4hjtA6T6sN2",
 		RequiredContent: []string{"456"},
-		Cookies:         []test.Cookie{{"pjpLXGJKigM4hjtA6T6sN2", pwCookie}},
+		Cookies:         []test.Cookie{{Name: "pjpLXGJKigM4hjtA6T6sN2", Value: pwCookie}},
 	})
 }
 
@@ -567,12 +567,12 @@ func TestPostUpload(t *testing.T) {
 		test.HttpPostRequest(t, test.HttpTestConfig{
 			Url: "http://127.0.0.1:53843/api/chunk/complete",
 			Headers: []test.Header{
-				{"apikey", "validkeyid7"},
-				{"uuid", "eeng4ier3Taen7a"},
-				{"filename", "fileupload.jpg"},
-				{"filecontenttype", "test-content"},
-				{"filesize", "50"},
-				{"nonblocking", "true"},
+				{Name: "apikey", Value: "validkeyid7"},
+				{Name: "uuid", Value: "eeng4ier3Taen7a"},
+				{Name: "filename", Value: "fileupload.jpg"},
+				{Name: "filecontenttype", Value: "test-content"},
+				{Name: "filesize", Value: "50"},
+				{Name: "nonblocking", Value: "true"},
 			},
 			RequiredContent: []string{"{\"result\":\"OK\"}"},
 			Cookies: []test.Cookie{{
@@ -656,7 +656,7 @@ func TestProcessApi(t *testing.T) {
 		RequiredContent: []string{`{"Result":"error","ErrorMessage":"Unauthorized","ErrorCode":2}`},
 		ExcludedContent: []string{"smallfile2"},
 		ResultCode:      401,
-		Headers:         []test.Header{{"apikey", "invalid"}},
+		Headers:         []test.Header{{Name: "apikey", Value: "invalid"}},
 	})
 
 	// Valid session does not grant API access
@@ -674,7 +674,7 @@ func TestProcessApi(t *testing.T) {
 		Url:             "http://127.0.0.1:53843/api/files/list",
 		RequiredContent: []string{"smallfile2"},
 		ExcludedContent: []string{"Unauthorized"},
-		Headers:         []test.Header{{"apikey", "validkey"}},
+		Headers:         []test.Header{{Name: "apikey", Value: "validkey"}},
 	})
 }
 

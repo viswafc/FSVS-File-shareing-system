@@ -128,20 +128,24 @@ func startSetupWebserver() {
 	mux.HandleFunc("/setup/setupResult", basicAuth(handleResult))
 	mux.HandleFunc("/setup/testaws", basicAuth(handleTestAws))
 
+	bindAddr := getSetupBindAddress(port)
 	srv = http.Server{
-		Addr:         ":" + port,
+		Addr:         bindAddr,
 		ReadTimeout:  2 * time.Minute,
 		WriteTimeout: 2 * time.Minute,
 		Handler:      mux,
 	}
-	if debugDisableAuth {
-		srv.Addr = "127.0.0.1:" + port
-		fmt.Println("Authentication is disabled by debug flag. Setup only accessible by localhost")
-		fmt.Println("Please open http://127.0.0.1:" + port + "/setup to setup Gokapi.")
+	if debugDisableAuth || strings.HasPrefix(bindAddr, "127.0.0.1:") {
+		fmt.Println("Setup wizard is bound to localhost only for security.")
+		fmt.Println("Please open http://127.0.0.1:" + port + "/setup to setup FSVS.")
+		if !debugDisableAuth {
+			fmt.Println("To explicitly allow external setup access, set GOKAPI_ALLOW_EXTERNAL_SETUP=true.")
+		}
 	} else {
-		fmt.Println("Please open http://" + resolveHostIp() + ":" + port + "/setup to setup Gokapi.")
+		fmt.Println("WARNING: GOKAPI_ALLOW_EXTERNAL_SETUP=true is set. Setup is accessible externally.")
+		fmt.Println("Please open http://" + resolveHostIp() + ":" + port + "/setup to setup FSVS.")
 	}
-	listener, err := net.Listen("tcp", ":"+port)
+	listener, err := net.Listen("tcp", bindAddr)
 	if err != nil {
 		if isErrorAddressAlreadyInUse(err) {
 			fmt.Println("This port is already in use. Use parameter -p or env variable GOKAPI_PORT to change the port.")
@@ -152,6 +156,16 @@ func startSetupWebserver() {
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("Setup Webserver: %v", err)
 	}
+}
+
+// getSetupBindAddress defaults the first-start setup wizard to loopback to prevent
+// accidental public exposure of unauthenticated setup. External binding requires
+// explicitly setting GOKAPI_ALLOW_EXTERNAL_SETUP=true.
+func getSetupBindAddress(port string) string {
+	if !debugDisableAuth && strings.EqualFold(os.Getenv("GOKAPI_ALLOW_EXTERNAL_SETUP"), "true") {
+		return ":" + port
+	}
+	return "127.0.0.1:" + port
 }
 
 func isErrorAddressAlreadyInUse(err error) bool {

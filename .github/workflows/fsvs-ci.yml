@@ -1,0 +1,65 @@
+name: FSVS CI
+
+on:
+  push:
+    branches: [ main, "feat/**" ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build & Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, windows-latest ]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check for forbidden committed files
+        shell: bash
+        run: |
+          if git ls-files | grep -E '(^|/)(\.env$|config/|data/|.*\.sqlite|.*\.exe$|.*\.wasm$|.*\.key$|.*\.crt$|.*\.pem$|.*\.log$)'; then
+            echo "::error::Forbidden sensitive or generated file detected in git index."
+            exit 1
+          fi
+          echo "Repository hygiene check passed."
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Generate assets and compile WASM modules
+        run: go generate ./...
+
+      - name: Run go vet
+        run: go vet --tags=test,awsmock ./...
+
+      - name: Build server binary (CGO_ENABLED=0)
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            go build -o gokapi.exe github.com/forceu/gokapi/cmd/gokapi
+          else
+            go build -o gokapi github.com/forceu/gokapi/cmd/gokapi
+          fi
+        shell: bash
+
+      - name: Run automated tests
+        run: go test ./... -parallel 8 --tags=test,awsmock
+
+      - name: Verify reproducible artifacts exist
+        shell: bash
+        run: |
+          test -f internal/webserver/web/main.wasm
+          test -f internal/webserver/web/e2e.wasm
+          ls -lh internal/webserver/web/*.wasm

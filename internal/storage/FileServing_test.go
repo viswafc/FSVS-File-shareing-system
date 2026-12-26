@@ -917,6 +917,9 @@ func TestParallelDownloads(t *testing.T) {
 		},
 	}
 	database.SaveMetaData(singleDownloadFile)
+	// Ensure any background CleanUp goroutine from earlier tests has finished
+	// before entering the synctest bubble so sql.DB channels are not shared across bubbles.
+	cleanUpWg.Wait()
 
 	synctest.Test(t, func(t *testing.T) {
 		const workers = 50

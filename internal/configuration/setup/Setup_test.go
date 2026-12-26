@@ -741,12 +741,13 @@ func createInputOAuth() setupValues {
 
 func TestIsErrorAddressAlreadyInUse(t *testing.T) {
 
-	l, err := net.Listen("tcp", "127.0.0.1:19888")
+	l, err := net.Listen("tcp", "127.0.0.1:0")
 	test.IsNil(t, err)
+	defer l.Close()
 	srv2 := http.Server{
-		Addr: ":19888",
+		Addr: l.Addr().String(),
 	}
-	httpError := make(chan error)
+	httpError := make(chan error, 1)
 	go func() {
 		sErr := srv2.ListenAndServe()
 		httpError <- sErr
@@ -759,5 +760,4 @@ func TestIsErrorAddressAlreadyInUse(t *testing.T) {
 	}
 	err = errors.New("other error")
 	test.IsEqualBool(t, isErrorAddressAlreadyInUse(err), false)
-	l.Close()
 }

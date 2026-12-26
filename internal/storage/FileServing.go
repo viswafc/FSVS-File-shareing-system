@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/forceu/gokapi/internal/configuration"
@@ -808,18 +809,38 @@ func FileExists(file models.File, dataDir string) bool {
 	return exists
 }
 
+var (
+	cleanUpMu sync.Mutex
+	cleanUpWg sync.WaitGroup
+)
+
+func startAsyncCleanUp() {
+	cleanUpWg.Add(1)
+	go func() {
+		defer cleanUpWg.Done()
+		CleanUp(false)
+	}()
+}
+
 // CleanUp removes expired files from the config and from the filesystem if they are not referenced by other files anymore
 // Will be called periodically or after a file has been manually deleted in the admin view.
 // If the parameter periodic is true, this function is recursive and calls itself every hour.
 func CleanUp(periodic bool) {
+	cleanUpMu.Lock()
+	defer cleanUpMu.Unlock()
+	cleanUpLocked(periodic)
+}
+
+func cleanUpLocked(periodic bool) {
 	downloadstatus.Clean()
 	timeNow := time.Now().Unix()
 	wasItemDeleted := false
-	for key, element := range database.GetAllMetadata() {
+	allMeta := database.GetAllMetadata()
+	for key, element := range allMeta {
 		fileExists := FileExists(element, configuration.Get().DataDir)
 		if !fileExists || isExpiredFileWithoutDownload(element, timeNow) || isPendingToBeDeleted(element, timeNow) {
 			deleteFile := true
-			for _, secondLoopElement := range database.GetAllMetadata() {
+			for _, secondLoopElement := range allMeta {
 				if (element.Id != secondLoopElement.Id) && (element.SHA1 == secondLoopElement.SHA1) {
 					deleteFile = false
 					break
@@ -832,11 +853,12 @@ func CleanUp(periodic bool) {
 				database.DeleteHotlink(element.HotlinkId)
 			}
 			database.DeleteMetaData(key)
+			delete(allMeta, key)
 			wasItemDeleted = true
 		}
 	}
 	if wasItemDeleted {
-		CleanUp(false)
+		cleanUpLocked(false)
 	}
 	cleanOldTempFiles()
 	cleanHotlinks()
@@ -998,7 +1020,7 @@ func DeleteFile(fileId string, deleteSource bool) bool {
 	database.SaveMetaData(file)
 	downloadstatus.SetAllComplete(file.Id)
 	if deleteSource {
-		go CleanUp(false)
+		startAsyncCleanUp()
 	}
 	return true
 }
@@ -1011,7 +1033,7 @@ func DeleteFiles(files []models.File, deleteSource bool) {
 		DeleteFile(file.Id, false)
 	}
 	if deleteSource {
-		go CleanUp(false)
+		startAsyncCleanUp()
 	}
 }
 

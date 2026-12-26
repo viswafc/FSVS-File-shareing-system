@@ -72,7 +72,7 @@ func main() {
 	serverstats.Init()
 	go webserver.Start()
 
-	c := make(chan os.Signal)
+	c := make(chan os.Signal, 1)
 	signal.Notify(c, os.Interrupt, syscall.SIGTERM)
 	<-c
 	shutdown()
