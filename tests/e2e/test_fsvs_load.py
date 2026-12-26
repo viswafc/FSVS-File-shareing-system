@@ -41,7 +41,11 @@ def login_get_token() -> str:
         "password": PASSWORD,
         "csrf-token": m.group(1),
     }).encode("utf-8")
-    opener.open(urllib.request.Request(f"{BASE_URL}/login", data=data), timeout=10).read()
+    try:
+        opener.open(urllib.request.Request(f"{BASE_URL}/login", data=data), timeout=10).read()
+    except urllib.error.HTTPError as e:
+        if e.code not in (302, 303, 307):
+            raise
     req = urllib.request.Request(
         f"{BASE_URL}/auth/token",
         method="POST",
