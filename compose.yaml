@@ -1,0 +1,46 @@
+# Local self-hosted FSVS deployment (SQLite + local storage + Level 5 E2EE)
+# Usage: docker compose up -d
+services:
+  fsvs:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ghcr.io/viswafc/fsvs-file-shareing-system:latest
+    container_name: fsvs
+    restart: unless-stopped
+    ports:
+      # Bound to localhost only by default to prevent accidental public exposure
+      - "127.0.0.1:53842:53842"
+    volumes:
+      - fsvs-config:/app/config
+      - fsvs-data:/app/data
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TZ: ${TZ:-UTC}
+      GOKAPI_CONFIG_DIR: /app/config
+      GOKAPI_DATA_DIR: /app/data
+      # Keep setup wizard bound to loopback unless explicitly opted in
+      GOKAPI_ALLOW_EXTERNAL_SETUP: ${GOKAPI_ALLOW_EXTERNAL_SETUP:-false}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:53842/login"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "1.0"
+        reservations:
+          memory: 128M
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  fsvs-config:
+  fsvs-data:

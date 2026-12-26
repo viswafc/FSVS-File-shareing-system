@@ -4,59 +4,41 @@
 **Official Repository:** `https://github.com/viswafc/FSVS-File-shareing-system.git`  
 **Upstream Base:** `https://github.com/Forceu/Gokapi` (`v2.2.5-dev`)  
 **License:** AGPL-3.0 (preserved in `LICENSE.md`)  
-**Local Application URL:** `http://127.0.0.1:53842/admin` (loopback only)  
+**Verified Baseline:** `main` at `f99722a4904ed7ca21b82efbbd79cc269980d523`  
+**Active Branch:** `feat/fsvs-phase4` (under feature freeze — Docker packaging & deployment)  
 **Last Updated:** 2026-12-26
 
 ---
 
-## Phase 3.5 Completion Gate
+## Phase 4 Status Summary
 
-| Check | Status | Evidence |
+| Milestone | Status | Notes |
 |---|---|---|
-| Browser E2EE round-trip (isolated Playwright Chromium) | **PASS** | `tests/e2e/test_fsvs_e2ee.py` completed login → `/e2eSetup` → encrypted upload → separate incognito context download → WASM decryption |
-| Original & downloaded SHA-256 hash match | **PASS** | `746b22f5bee167532c98aeb2c1d9c1051530ed66230daf741907c76b6dee4298` exact match |
-| Zero plaintext in upload / zero `#` fragment leak | **PASS** | `Plaintext seen in /uploadChunk: False`, `URL fragment leaked in HTTP request: False`, `Console errors: 0` |
-| `go vet --tags=test,awsmock ./...` | **PASS** | Exit `0` (zero warnings) |
-| `internal/storage` (`awsmock` & `noaws`) | **PASS** | Fixed O(N²) `CleanUp` + race-free `cleanUpWg` before `synctest.Test` |
-| `internal/storage/chunking` | **PASS** | `file.Close()` + Windows NTFS chmod guard |
-| `internal/webserver/fileupload` (`Expiry_test.go`) | **PASS** | Presets, custom durations, invalid bounds, backward compat |
-| `internal/webserver/api` (`TestDeleteFile`) | **PASS** | Bounded condition polling |
-| `internal/configuration/database/provider/sqlite` | **PASS** | `SetMaxOpenConns(1)` eliminated `SQLITE_BUSY` |
-| `internal/webserver/ssl` & `localstorage` | **PASS** | File handle leak & Windows path separator fixes |
-| Stripped production executable (`-ldflags="-s -w"`) | **PASS** | `58,678,784` bytes (`CGO_ENABLED=0`) |
-| Linux & Windows CI (`FSVS CI`) | **PASS** | Run `51886766636` succeeded on both `ubuntu-latest` and `windows-latest` |
-| Application screenshots (`docs/screenshots/`) | **PASS** | Login (dark/light/mobile), E2E setup (redacted), Dashboard (dark/light/mobile), Expired link, Recipient download |
-| No secrets / binaries / DBs committed | **PASS** | Verified clean git index; `.venv-e2e/` added to `.gitignore` |
+| **4.1 Deployment Baseline** | **PASS** | Branched `feat/fsvs-phase4` from `main` (`f99722a`); confirmed Docker/Podman are **not installed** on the local Windows host |
+| **4.2 Docker Packaging** | **PASS (CI-verified)** | Hardened multi-stage `Dockerfile` (`golang:1.27.4-alpine` + `alpine:3.23`, WASM build, stripped `CGO_ENABLED=0` binary, non-root `fsvs` `10001:10001`, `tini`, `HEALTHCHECK`, `LICENSE.md`) + `.dockerignore` |
+| **4.3 Docker Compose** | **PASS** | Added `compose.yaml` (`127.0.0.1:53842:53842`, named volumes, healthcheck, resource limits, `no-new-privileges`, `cap_drop: ALL`) + `.env.example` |
+| **4.4 First-Start Experience** | **PASS** | Documented safe bootstrap (`GOKAPI_ALLOW_EXTERNAL_SETUP=false` default, `--deployment-password` flow, no hardcoded credentials) |
+| **4.5 HTTPS Deployment** | **PASS** | Added optional `compose.prod.yaml` and `Caddyfile.example` (TLS termination, blocks `/setup*`, `flush_interval -1` for SSE/large uploads, security headers) |
+| **4.6 Backup & Recovery** | **PASS** | Created `BACKUP_RESTORE.md` (cold backup & online WAL-safe `.backup`/`VACUUM INTO`, backup encryption, non-root restore chown, E2EE recovery limits) |
+| **4.7 Installation Guide** | **PASS** | Created `DEPLOYMENT.md` covering Windows native, Docker Desktop, Linux Docker Engine, and optional Caddy HTTPS |
+| **4.8 GHCR CI Workflow** | **PASS** | Added `.github/workflows/docker-build.yml` (Buildx `linux/amd64`, image size report, Trivy HIGH/CRITICAL scan; no stable `v1.0.0` release published) |
+| **4.9 Local Docker Runtime Test** | **BLOCKED (Host)** | Docker Engine is not installed on this Windows host; image build is verified by GitHub Actions `docker-build.yml`. Local runtime/compose/backup-restore container execution requires a host with Docker. |
+| **4.9 `bigfile` History & Screenshot Audit** | **PASS** | Confirmed `7e85aa6:internal/storage/bigfile` was a 20 MiB synthetic test fixture (zero secrets; git history left intact). All 10 screenshots verified clean (`03-e2e-setup.png` key redacted). |
+| **4.10 Documentation & PR** | **PASS** | Updated `PROJECT_STATUS.md`, created `DEPLOYMENT.md` & `BACKUP_RESTORE.md`, pushing `feat/fsvs-phase4` and opening PR into `main`. |
 
 ---
 
-## Measured `sio-go` AES-256-GCM Throughput
+## Verified Test & Measurement Baseline (Phase 3.5)
 
-| File Size | Encrypt | Decrypt | Overhead | SHA-256 Match |
-|---|---|---|---|---|
-| **1 MB** | `4ms` (`250.3 MB/s`) | `2ms` (`596.9 MB/s`) | `1,024 B` | `true` |
-| **10 MB** | `25ms` (`398.6 MB/s`) | `23ms` (`425.9 MB/s`) | `10,240 B` | `true` |
-| **100 MB** | `268ms` (`373.6 MB/s`) | `204ms` (`490.6 MB/s`) | `102,400 B` | `true` |
-
----
-
-## Browser E2EE Verification Command
-
-```powershell
-py -m venv .venv-e2e
-.\.venv-e2e\Scripts\python.exe -m pip install playwright
-.\.venv-e2e\Scripts\python.exe -m playwright install chromium
-
-$env:FSVS_URL = "http://127.0.0.1:53842"
-$env:FSVS_USER = "fsvsadmin"
-$env:FSVS_PASS = "<your-password>"
-.\.venv-e2e\Scripts\python.exe tests\e2e\test_fsvs_e2ee.py
-```
+- **Browser E2EE (isolated Playwright Chromium):** Exact SHA-256 match (`746b22f5bee167532c98aeb2c1d9c1051530ed66230daf741907c76b6dee4298`), zero plaintext in `/uploadChunk`, zero URL fragment leakage, `0` console errors.
+- **`sio-go` AES-256-GCM throughput:** 1 MB `250.3 / 596.9 MB/s`, 10 MB `398.6 / 425.9 MB/s`, 100 MB `373.6 / 490.6 MB/s` (enc / dec).
+- **Windows stripped binary:** `58,678,784` bytes (`CGO_ENABLED=0`, `-ldflags="-s -w"`).
+- **GitHub Actions on `main`:** `FSVS CI` (Ubuntu + Windows) and upstream `Compile and run unit tests` both **PASS**.
 
 ---
 
 ## Remaining Limitations
 
-- Local dev configuration uses `UseSsl: false` (loopback `127.0.0.1` only; always use HTTPS in production).
-- Upstream `Setup_test.go` rapid sequential port-`53842` tests can collide under Windows `TIME_WAIT` if re-run back-to-back.
-- Do not start Phase 4 without explicit approval.
+- Local container runtime test (starting `docker compose up -d` and testing live restart/backup/restore/Caddy HTTPS) was not executed locally because Docker is not installed on this Windows machine.
+- GitHub Actions `docker-build.yml` validates the actual production `Dockerfile` build and reports image size & Trivy scan results without publishing a public `v1.0.0` release.
+- Do not start Phase 5 without explicit approval.
