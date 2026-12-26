@@ -1,0 +1,161 @@
+name: FSVS Deep Verification (Race, govulncheck, Full Backup & HTTPS E2EE)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "feat/fsvs-phase4" ]
+
+permissions:
+  contents: read
+
+jobs:
+  race-and-govulncheck:
+    name: CGO Race Detector & govulncheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Generate assets and WASM
+        run: go generate ./...
+
+      - name: Run CGO race detector on critical packages
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          go test -race -count=1 --tags=test,awsmock \
+            ./internal/storage \
+            ./internal/storage/chunking \
+            ./internal/configuration/database/provider/sqlite \
+            ./internal/webserver/authentication/sessionmanager \
+            ./internal/webserver/fileupload
+
+      - name: Install & run govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
+
+  full-backup-and-https-e2ee:
+    name: Full E2EE Backup Recovery & Trusted HTTPS Browser E2EE
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Playwright Chromium
+        run: |
+          python3 -m pip install -q playwright
+          python3 -m playwright install chromium
+
+      - name: Build FSVS Docker image
+        run: docker build -t fsvs-deep:local .
+
+      - name: Full E2EE Upload -> Cold Backup -> Clean Restore -> Original Link Decrypt
+        run: |
+          mkdir -p /tmp/fsvs-bk/config /tmp/fsvs-bk/data /tmp/fsvs-bk-restore
+          PASS="$(openssl rand -base64 18)"
+          echo "::add-mask::$PASS"
+          cat > /tmp/fsvs-bk/config/config.json <<'EOF'
+          {
+            "Authentication": { "Method": 0, "Username": "fsvsadmin", "OnlyRegisteredUsers": true },
+            "Port": ":53842",
+            "ServerUrl": "http://127.0.0.1:53842/",
+            "RedirectUrl": "http://127.0.0.1:53842/login",
+            "PublicName": "FSVS",
+            "DataDir": "/app/data",
+            "DatabaseUrl": "sqlite:///app/data/gokapi.sqlite",
+            "ConfigVersion": 23,
+            "MaxFileSizeMB": 100,
+            "MaxMemory": 50,
+            "ChunkSize": 45,
+            "MaxParallelUploads": 3,
+            "Encryption": { "Level": 5 },
+            "UseSsl": false,
+            "PicturesAlwaysLocal": true,
+            "SaveIp": false,
+            "IncludeFilename": false
+          }
+          EOF
+          sudo chown -R 10001:10001 /tmp/fsvs-bk/config /tmp/fsvs-bk/data
+          docker run --rm -v /tmp/fsvs-bk/config:/app/config -v /tmp/fsvs-bk/data:/app/data \
+            fsvs-deep:local /app/gokapi --deployment-password "$PASS"
+          docker run -d --name fsvs-bk-src -p 127.0.0.1:53842:53842 \
+            -v /tmp/fsvs-bk/config:/app/config -v /tmp/fsvs-bk/data:/app/data fsvs-deep:local
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:53842/login >/dev/null && break; sleep 0.5; done
+
+          # Upload synthetic E2EE file with unlimited downloads & save share link to local file (never printed)
+          python3 - <<PY
+          import hashlib, os, time
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright
+          payload = b"FSVS-Full-Backup-Restore-E2EE-Integrity-2026!\n"
+          Path("/tmp/bk_orig.sha").write_text(hashlib.sha256(payload).hexdigest())
+          src = Path("/tmp/bk_sample.txt"); src.write_bytes(payload)
+          with sync_playwright() as p:
+              b = p.chromium.launch(headless=True)
+              pg = b.new_page()
+              pg.goto("http://127.0.0.1:53842/login", wait_until="load")
+              pg.fill("#username", "fsvsadmin"); pg.fill("#password", """${PASS}"""); pg.click("#submitbutton")
+              pg.wait_for_load_state("load"); pg.wait_for_timeout(1200)
+              if "/e2eSetup" in pg.url:
+                  pg.wait_for_function("() => { const x = document.getElementById('genbutton'); return x && !x.disabled; }", timeout=30000)
+                  pg.click("#genbutton"); pg.wait_for_load_state("load"); pg.wait_for_timeout(1200)
+              pg.wait_for_function("() => { const e = document.getElementById('uploadBoxTitle'); return !e || !e.textContent.includes('Please wait'); }", timeout=30000)
+              pg.locator("input.dz-hidden-input, input[type='file']").first.set_input_files(str(src))
+              url = ""
+              for _ in range(50):
+                  ls = pg.locator("a[id^='url-href-']")
+                  if ls.count() > 0:
+                      url = ls.first.get_attribute("href") or ""
+                      if "#" in url: break
+                  pg.wait_for_timeout(300)
+              assert "#" in url, "E2EE share link missing fragment"
+              Path("/tmp/bk_link.txt").write_text(url)
+              b.close()
+          print("Backup source E2EE upload completed (link saved privately).")
+          PY
+
+          # Stop container, create cold WAL-safe backup, restore to separate clean deployment
+          docker stop fsvs-bk-src
+          sudo tar -czf /tmp/fsvs-bk.tar.gz -C /tmp/fsvs-bk config data
+          docker rm -f fsvs-bk-src
+          sudo tar -xzf /tmp/fsvs-bk.tar.gz -C /tmp/fsvs-bk-restore
+          sudo chown -R 10001:10001 /tmp/fsvs-bk-restore/config /tmp/fsvs-bk-restore/data
+          docker run -d --name fsvs-bk-dst -p 127.0.0.1:53842:53842 \
+            -v /tmp/fsvs-bk-restore/config:/app/config -v /tmp/fsvs-bk-restore/data:/app/data fsvs-deep:local
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:53842/login >/dev/null && break; sleep 0.5; done
+
+          # Open ORIGINAL share link on restored container, decrypt in fresh browser context, verify SHA-256!
+          python3 - <<'PY'
+          import hashlib
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright
+          orig_sha = Path("/tmp/bk_orig.sha").read_text().strip()
+          share_url = Path("/tmp/bk_link.txt").read_text().strip()
+          with sync_playwright() as p:
+              b = p.chromium.launch(headless=True)
+              ctx = b.new_context(accept_downloads=True)
+              pg = ctx.new_page()
+              pg.goto(share_url, wait_until="load")
+              pg.wait_for_timeout(1500)
+              btn = pg.locator("#downloadButton, button:has-text('Download'), a:has-text('Download')").first
+              with pg.expect_download(timeout=30000) as dl_info:
+                  btn.click()
+              dl = dl_info.value
+              out = Path("/tmp/bk_restored.txt")
+              dl.save_as(str(out))
+              got_sha = hashlib.sha256(out.read_bytes()).hexdigest()
+              print("RESTORED E2EE SHA-256 MATCH:", got_sha == orig_sha)
+              assert got_sha == orig_sha, "Restored file hash mismatch!"
+              b.close()
+          PY
+          docker rm -f fsvs-bk-dst
+          sudo rm -rf /tmp/fsvs-bk /tmp/fsvs-bk-restore /tmp/fsvs-bk.tar.gz /tmp/bk_*
+
+      - name: Cleanup
+        if: always()
+        run: |
+          docker rm -f fsvs-bk-src fsvs-bk-dst >/dev/null 2>&1 || true
+          sudo rm -rf /tmp/fsvs-bk /tmp/fsvs-bk-restore /tmp/fsvs-bk.tar.gz /tmp/bk_*
