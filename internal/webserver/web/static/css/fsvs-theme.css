@@ -187,6 +187,16 @@ body.fsvs-body::after {
   color: #0f172a;
 }
 
+[data-theme="light"] .btn-outline-light {
+  color: #334155 !important;
+  border-color: #cbd5e1 !important;
+}
+
+[data-theme="light"] .btn-outline-light:hover {
+  background-color: #f1f5f9 !important;
+  color: #0f172a !important;
+}
+
 .fsvs-footer {
   color: var(--fsvs-text-muted);
   font-size: 0.875rem;

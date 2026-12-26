@@ -28,5 +28,6 @@ custom/
 *.crt
 *.key
 *.pem
+.venv-e2e/
 *.log
 *.out

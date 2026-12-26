@@ -809,7 +809,18 @@ func FileExists(file models.File, dataDir string) bool {
 	return exists
 }
 
-var cleanUpMu sync.Mutex
+var (
+	cleanUpMu sync.Mutex
+	cleanUpWg sync.WaitGroup
+)
+
+func startAsyncCleanUp() {
+	cleanUpWg.Add(1)
+	go func() {
+		defer cleanUpWg.Done()
+		CleanUp(false)
+	}()
+}
 
 // CleanUp removes expired files from the config and from the filesystem if they are not referenced by other files anymore
 // Will be called periodically or after a file has been manually deleted in the admin view.
@@ -1009,7 +1020,7 @@ func DeleteFile(fileId string, deleteSource bool) bool {
 	database.SaveMetaData(file)
 	downloadstatus.SetAllComplete(file.Id)
 	if deleteSource {
-		go CleanUp(false)
+		startAsyncCleanUp()
 	}
 	return true
 }
@@ -1022,7 +1033,7 @@ func DeleteFiles(files []models.File, deleteSource bool) {
 		DeleteFile(file.Id, false)
 	}
 	if deleteSource {
-		go CleanUp(false)
+		startAsyncCleanUp()
 	}
 }
 
