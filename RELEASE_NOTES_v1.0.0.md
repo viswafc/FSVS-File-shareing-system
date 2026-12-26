@@ -1,4 +1,4 @@
-# FSVS v1.0.0 — Release Notes (DRAFT — Not Published)
+# FSVS v1.0.0 — Release Notes
 
 **FSVS — Self-Hosted Encrypted File Sharing System with Expiring Links**  
 Built on [Gokapi](https://github.com/Forceu/Gokapi) (`v2.2.5-dev`) · Licensed under **AGPL-3.0**.

@@ -1,10 +1,10 @@
-name: FSVS Release Build (Multi-Platform)
+name: FSVS Release Build (Multi-Platform & GHCR)
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version label (dry-run artifacts only, does NOT publish a GitHub Release)"
+        description: "Release version label (dry-run artifacts only; does NOT push GHCR tags or publish a GitHub Release)"
         required: false
         default: "v1.0.0-rc"
   push:
@@ -12,7 +12,8 @@ on:
       - "v*"
 
 permissions:
-  contents: read
+  contents: write
+  packages: write
 
 jobs:
   build-release-archives:
@@ -67,7 +68,6 @@ jobs:
             -o "${OUT_DIR}/fsvs${{ matrix.ext }}" \
             github.com/forceu/gokapi/cmd/gokapi
           cp LICENSE.md README.md .env.example DEPLOYMENT.md BACKUP_RESTORE.md "$OUT_DIR/"
-          # Safety check: ensure no private/runtime files exist in archive staging dir
           if find "$OUT_DIR" \( -name "HANDOVER.md" -o -name ".env" -o -name "*.sqlite*" -o -name "*.key" -o -name "*.pem" \) | grep -q .; then
             echo "ERROR: Forbidden file detected in release staging directory!"
             exit 1
@@ -128,3 +128,76 @@ jobs:
             release-dist/SHA256SUMS.txt
             release-dist/fsvs-sbom.cdx.json
           retention-days: 14
+
+      - name: Upload all release assets on tag push
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          NOTES_FILE="RELEASE_NOTES_${TAG}.md"
+          if [ ! -f "$NOTES_FILE" ]; then NOTES_FILE="RELEASE_NOTES_v1.0.0.md"; fi
+          gh release create "$TAG" release-dist/* \
+            --title "FSVS $TAG" \
+            --notes-file "$NOTES_FILE"
+
+  publish-ghcr:
+    name: Build, Scan & Publish GHCR Image
+    needs: checksums-and-sbom
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up QEMU (for linux/arm64)
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR (tag push only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & scan amd64 image locally first
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: fsvs-release-check:amd64
+          cache-from: type=gha
+
+      - name: Trivy scan (HIGH/CRITICAL report)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: fsvs-release-check:amd64
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Derive GHCR tags
+        id: meta
+        run: |
+          IMAGE="ghcr.io/viswafc/fsvs-file-shareing-system"
+          VER="${{ github.event.inputs.version || github.ref_name }}"
+          CLEAN="${VER#v}"
+          echo "tags=${IMAGE}:${VER},${IMAGE}:${CLEAN},${IMAGE}:latest,${IMAGE}:sha-${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push multi-arch GHCR image (tag push only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
