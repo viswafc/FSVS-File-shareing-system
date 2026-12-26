@@ -1,6 +1,7 @@
 .git
 .github
 .venv-e2e
+HANDOVER.md
 config/
 data/
 docs/screenshots/

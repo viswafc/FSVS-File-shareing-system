@@ -1,5 +1,5 @@
 # Multi-stage production build for FSVS (derived from Gokapi, AGPL-3.0)
-FROM golang:1.27.4-alpine AS builder
+FROM golang:1.27.5-alpine AS builder
 
 WORKDIR /src
 RUN apk add --no-cache git
@@ -16,7 +16,8 @@ RUN go generate ./... && \
 
 FROM alpine:3.23
 
-RUN apk add --no-cache tini ca-certificates tzdata wget && \
+RUN apk upgrade --no-cache && \
+    apk add --no-cache tini ca-certificates tzdata wget && \
     addgroup -S -g 10001 fsvs && \
     adduser -S -u 10001 -G fsvs fsvs && \
     mkdir -p /app/data /app/config && \

@@ -30,5 +30,6 @@ custom/
 *.key
 *.pem
 .venv-e2e/
+HANDOVER.md
 *.log
 *.out

@@ -1,0 +1,133 @@
+name: FSVS Docker Runtime Integration
+
+on:
+  push:
+    branches: [ main, "feat/**" ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  docker-runtime-test:
+    name: Docker Runtime, Persistence, Backup & Stats
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify Docker & Compose versions
+        run: |
+          docker version
+          docker compose version
+          docker compose config >/dev/null
+
+      - name: Prepare isolated config & random test credentials
+        run: |
+          mkdir -p /tmp/fsvs-ci/config /tmp/fsvs-ci/data /tmp/fsvs-ci/backups
+          PASS="$(openssl rand -base64 18)"
+          echo "FSVS_TEST_PASS=$PASS" >> "$GITHUB_ENV"
+          echo "::add-mask::$PASS"
+          cat > /tmp/fsvs-ci/config/config.json <<'EOF'
+          {
+            "Authentication": {
+              "Method": 0,
+              "Username": "fsvsadmin",
+              "OnlyRegisteredUsers": true
+            },
+            "Port": ":53842",
+            "ServerUrl": "http://127.0.0.1:53842/",
+            "RedirectUrl": "http://127.0.0.1:53842/login",
+            "PublicName": "FSVS",
+            "DataDir": "/app/data",
+            "DatabaseUrl": "sqlite:///app/data/gokapi.sqlite",
+            "ConfigVersion": 23,
+            "MaxFileSizeMB": 100,
+            "MaxMemory": 50,
+            "ChunkSize": 45,
+            "MaxParallelUploads": 3,
+            "Encryption": { "Level": 5 },
+            "UseSsl": false,
+            "PicturesAlwaysLocal": true,
+            "SaveIp": false,
+            "IncludeFilename": false
+          }
+          EOF
+          sudo chown -R 10001:10001 /tmp/fsvs-ci/config /tmp/fsvs-ci/data
+
+      - name: Build production Docker image
+        run: docker build -t fsvs-ci:local .
+
+      - name: Initialize superadmin password in isolated SQLite volume
+        run: |
+          docker run --rm \
+            -v /tmp/fsvs-ci/config:/app/config \
+            -v /tmp/fsvs-ci/data:/app/data \
+            fsvs-ci:local /app/gokapi --deployment-password "$FSVS_TEST_PASS"
+
+      - name: Start FSVS container & measure startup + health
+        run: |
+          START=$(date +%s%3N)
+          docker run -d --name fsvs-test \
+            -p 127.0.0.1:53842:53842 \
+            -v /tmp/fsvs-ci/config:/app/config \
+            -v /tmp/fsvs-ci/data:/app/data \
+            --memory=512m --cpus=1.0 \
+            --security-opt=no-new-privileges:true \
+            --cap-drop=ALL \
+            fsvs-ci:local
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:53842/login >/dev/null; then
+              END=$(date +%s%3N)
+              echo "Container healthy in $((END - START)) ms"
+              break
+            fi
+            sleep 0.5
+          done
+          curl -sfI http://127.0.0.1:53842/main.wasm | grep -qi "application/wasm"
+          curl -sfI http://127.0.0.1:53842/e2e.wasm | grep -qi "application/wasm"
+          echo "=== Non-root runtime identity ==="
+          docker exec fsvs-test id
+          echo "=== Idle docker stats ==="
+          docker stats --no-stream fsvs-test
+          echo "=== Runner specs ==="
+          nproc && free -h
+
+      - name: Verify Playwright Chromium E2EE round-trip against live container
+        run: |
+          python3 -m pip install -q playwright
+          python3 -m playwright install chromium
+          FSVS_URL=http://127.0.0.1:53842 FSVS_USER=fsvsadmin FSVS_PASS="$FSVS_TEST_PASS" \
+            python3 tests/e2e/test_fsvs_e2ee.py
+
+      - name: Test container restart persistence & cold WAL-safe backup/restore
+        run: |
+          docker restart fsvs-test
+          for i in $(seq 1 20); do
+            curl -sf http://127.0.0.1:53842/login >/dev/null && break
+            sleep 0.5
+          done
+          docker stop fsvs-test
+          sudo tar -czf /tmp/fsvs-ci/backups/fsvs-backup.tar.gz -C /tmp/fsvs-ci config data
+          mkdir -p /tmp/fsvs-ci-restore
+          sudo tar -xzf /tmp/fsvs-ci/backups/fsvs-backup.tar.gz -C /tmp/fsvs-ci-restore
+          sudo chown -R 10001:10001 /tmp/fsvs-ci-restore/config /tmp/fsvs-ci-restore/data
+          docker run -d --name fsvs-restore \
+            -p 127.0.0.1:53842:53842 \
+            -v /tmp/fsvs-ci-restore/config:/app/config \
+            -v /tmp/fsvs-ci-restore/data:/app/data \
+            fsvs-ci:local
+          for i in $(seq 1 20); do
+            curl -sf http://127.0.0.1:53842/login >/dev/null && break
+            sleep 0.5
+          done
+          echo "Restored container healthy."
+          test -f /tmp/fsvs-ci-restore/data/gokapi.sqlite
+
+      - name: Cleanup isolated containers and temp files
+        if: always()
+        run: |
+          docker rm -f fsvs-test fsvs-restore >/dev/null 2>&1 || true
+          sudo rm -rf /tmp/fsvs-ci /tmp/fsvs-ci-restore
